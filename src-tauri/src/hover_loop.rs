@@ -1,0 +1,351 @@
+use crate::config::{AppSettings, LookupGranularity, TriggerMode};
+use crate::screen_reader::{create_screen_reader, CaptureSource};
+use crate::translator::TranslatorService;
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
+
+const POLL_INTERVAL_MS: u64 = 40;
+const DWELL_RADIUS_PX: i32 = 6;
+const RETRIGGER_MOVE_PX: i32 = 14;
+const MODIFIER_SETTLE_MS: u64 = 110;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TranslationPayload {
+    pub word_en: Option<String>,
+    pub word_ar: Option<String>,
+    pub sentence_en: Option<String>,
+    pub sentence_ar: Option<String>,
+    pub source: CaptureSource,
+    pub granularity: LookupGranularity,
+    pub auto_dismiss_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadingPayload {
+    pub source: CaptureSource,
+    pub preview_text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ErrorPayload {
+    pub message: String,
+    pub auto_dismiss_ms: u64,
+}
+
+pub fn spawn_hover_loop(
+    app: AppHandle,
+    settings: Arc<RwLock<AppSettings>>,
+    translator: Arc<TranslatorService>,
+    popup_hovered: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        let mut reader = create_screen_reader();
+
+        let mut anchor: Option<(i32, i32)> = None;
+        let mut dwell_since = Instant::now();
+        let mut last_triggered_pos: Option<(i32, i32)> = None;
+        let mut prev_modifier_pressed = false;
+        let mut modifier_triggered_this_press = false;
+
+        loop {
+            thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+
+            let cfg = match settings.read() {
+                Ok(guard) => guard.clone(),
+                Err(_) => continue,
+            };
+
+            if !cfg.enabled || popup_hovered.load(Ordering::Relaxed) {
+                anchor = None;
+                continue;
+            }
+
+            let Some(cursor) = reader.cursor_state(cfg.modifier_key) else {
+                // On Linux dev stub, cursor_state returns None; sleep longer to stay completely idle.
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            };
+
+            if !cursor.modifier_pressed {
+                modifier_triggered_this_press = false;
+            }
+
+            // Skip if cursor is currently inside our own popup window
+            if is_point_inside_popup(&app, cursor.x, cursor.y) {
+                continue;
+            }
+
+            // Track cursor stability (dwell)
+            let moved_from_anchor = match anchor {
+                Some((ax, ay)) => distance_px(ax, ay, cursor.x, cursor.y) > DWELL_RADIUS_PX,
+                None => true,
+            };
+
+            if moved_from_anchor {
+                anchor = Some((cursor.x, cursor.y));
+                dwell_since = Instant::now();
+            }
+
+            let moved_from_last_trigger = match last_triggered_pos {
+                Some((tx, ty)) => distance_px(tx, ty, cursor.x, cursor.y) > RETRIGGER_MOVE_PX,
+                None => true,
+            };
+
+            let dwell_ms = dwell_since.elapsed().as_millis() as u64;
+
+            let modifier_just_pressed = cursor.modifier_pressed && !prev_modifier_pressed;
+            prev_modifier_pressed = cursor.modifier_pressed;
+
+            let modifier_trigger = matches!(cfg.trigger_mode, TriggerMode::Modifier | TriggerMode::Both)
+                && cursor.modifier_pressed
+                && (modifier_just_pressed
+                    || (dwell_ms >= MODIFIER_SETTLE_MS
+                        && (moved_from_last_trigger || !modifier_triggered_this_press)));
+
+            let auto_trigger = matches!(cfg.trigger_mode, TriggerMode::Auto | TriggerMode::Both)
+                && dwell_ms >= cfg.pause_delay_ms
+                && moved_from_last_trigger;
+
+            if !(modifier_trigger || auto_trigger) {
+                continue;
+            }
+
+            last_triggered_pos = Some((cursor.x, cursor.y));
+            if modifier_trigger {
+                modifier_triggered_this_press = true;
+            }
+
+            // Capture text under cursor (UI Automation first, then Windows OCR fallback)
+            let Some(capture) = reader.capture_at(cursor.x, cursor.y) else {
+                continue;
+            };
+
+            let (want_word, want_sentence) = select_targets(
+                capture.word.clone(),
+                capture.sentence.clone(),
+                cfg.granularity,
+            );
+
+            if want_word.is_none() && want_sentence.is_none() {
+                continue;
+            }
+
+            let preview_text = want_word
+                .clone()
+                .or_else(|| want_sentence.clone())
+                .unwrap_or_default();
+
+            let app_clone = app.clone();
+            let translator_clone = translator.clone();
+            let granularity = cfg.granularity;
+            let auto_dismiss_ms = cfg.auto_dismiss_ms;
+            let source = capture.source;
+            let cx = capture.cursor_x;
+            let cy = capture.cursor_y;
+
+            show_popup_near(&app_clone, cx, cy);
+            let _ = app_clone.emit(
+                "translation-loading",
+                LoadingPayload {
+                    source,
+                    preview_text,
+                },
+            );
+
+            tauri::async_runtime::spawn(async move {
+                translate_and_emit(
+                    &app_clone,
+                    &translator_clone,
+                    want_word,
+                    want_sentence,
+                    source,
+                    granularity,
+                    auto_dismiss_ms,
+                )
+                .await;
+            });
+        }
+    });
+}
+
+pub fn select_targets(
+    word: Option<String>,
+    sentence: Option<String>,
+    granularity: LookupGranularity,
+) -> (Option<String>, Option<String>) {
+    match granularity {
+        LookupGranularity::Word => {
+            if word.is_some() {
+                (word, None)
+            } else {
+                (None, sentence)
+            }
+        }
+        LookupGranularity::Sentence => {
+            if sentence.is_some() {
+                (None, sentence)
+            } else {
+                (word, None)
+            }
+        }
+        LookupGranularity::Both => {
+            // Avoid translating the exact same string twice when a line is just a single word
+            let same = match (&word, &sentence) {
+                (Some(w), Some(s)) => w.eq_ignore_ascii_case(s),
+                _ => false,
+            };
+            if same {
+                (word, None)
+            } else {
+                (word, sentence)
+            }
+        }
+    }
+}
+
+pub async fn translate_and_emit(
+    app: &AppHandle,
+    translator: &TranslatorService,
+    word_en: Option<String>,
+    sentence_en: Option<String>,
+    source: CaptureSource,
+    granularity: LookupGranularity,
+    auto_dismiss_ms: u64,
+) {
+    let word_fut = async {
+        match &word_en {
+            Some(w) => Some(translator.translate_en_to_ar(w).await),
+            None => None,
+        }
+    };
+    let sentence_fut = async {
+        match &sentence_en {
+            Some(s) => Some(translator.translate_en_to_ar(s).await),
+            None => None,
+        }
+    };
+
+    let (word_res, sentence_res) = tokio::join!(word_fut, sentence_fut);
+
+    let mut word_ar = None;
+    let mut sentence_ar = None;
+    let mut first_error = None;
+
+    if let Some(res) = word_res {
+        match res {
+            Ok(ar) => word_ar = Some(ar),
+            Err(e) => first_error = Some(e),
+        }
+    }
+    if let Some(res) = sentence_res {
+        match res {
+            Ok(ar) => sentence_ar = Some(ar),
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+
+    if word_ar.is_none() && sentence_ar.is_none() {
+        let _ = app.emit(
+            "translation-error",
+            ErrorPayload {
+                message: first_error.unwrap_or_else(|| "Translation failed".to_string()),
+                auto_dismiss_ms,
+            },
+        );
+        return;
+    }
+
+    let _ = app.emit(
+        "translation-result",
+        TranslationPayload {
+            word_en,
+            word_ar,
+            sentence_en,
+            sentence_ar,
+            source,
+            granularity,
+            auto_dismiss_ms,
+        },
+    );
+}
+
+pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
+    let Some(popup) = app.get_webview_window("popup") else {
+        return;
+    };
+
+    let mut target_x = cursor_x + 18;
+    let mut target_y = cursor_y + 22;
+
+    if let Ok(Some(monitor)) = popup.current_monitor() {
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let pop_size = popup.outer_size().unwrap_or(tauri::PhysicalSize::new(380, 180));
+
+        let max_x = mon_pos.x + mon_size.width as i32 - pop_size.width as i32 - 12;
+        let max_y = mon_pos.y + mon_size.height as i32 - pop_size.height as i32 - 12;
+
+        if target_x > max_x {
+            target_x = (cursor_x - pop_size.width as i32 - 14).max(mon_pos.x + 8);
+        }
+        if target_y > max_y {
+            target_y = (cursor_y - pop_size.height as i32 - 14).max(mon_pos.y + 8);
+        }
+    }
+
+    let _ = popup.set_position(PhysicalPosition::new(target_x, target_y));
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = popup.hwnd() {
+            unsafe {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                };
+                let _ = SetWindowPos(
+                    HWND(hwnd.0),
+                    HWND_TOPMOST,
+                    target_x,
+                    target_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            return;
+        }
+    }
+
+    let _ = popup.show();
+}
+
+fn is_point_inside_popup(app: &AppHandle, x: i32, y: i32) -> bool {
+    let Some(popup) = app.get_webview_window("popup") else {
+        return false;
+    };
+    if !popup.is_visible().unwrap_or(false) {
+        return false;
+    }
+    let (Ok(pos), Ok(size)) = (popup.outer_position(), popup.outer_size()) else {
+        return false;
+    };
+    x >= pos.x
+        && x <= pos.x + size.width as i32
+        && y >= pos.y
+        && y <= pos.y + size.height as i32
+}
+
+fn distance_px(x1: i32, y1: i32, x2: i32, y2: i32) -> i32 {
+    let dx = (x2 - x1) as f64;
+    let dy = (y2 - y1) as f64;
+    (dx * dx + dy * dy).sqrt().round() as i32
+}
