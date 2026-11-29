@@ -3,7 +3,7 @@ use crate::config::{ModifierKey, SnipHotkey};
 
 /// Lightweight Linux development stub.
 /// On Linux, UI and translation flows can be tested via the Settings window's Test Sandbox,
-/// while full screen capture (UI Automation + Windows OCR) runs natively on Windows.
+/// while full screen capture (Selection + UI Automation + Windows OCR) runs natively on Windows.
 pub struct LinuxDevScreenReader;
 
 impl LinuxDevScreenReader {
@@ -17,7 +17,7 @@ impl ScreenReader for LinuxDevScreenReader {
         None
     }
 
-    fn capture_at(&mut self, _x: i32, _y: i32) -> Option<CaptureResult> {
+    fn capture_at(&mut self, _x: i32, _y: i32, _source_lang: &str) -> Option<CaptureResult> {
         None
     }
 }
@@ -31,6 +31,12 @@ pub fn virtual_screen_bounds() -> VirtualScreen {
     }
 }
 
-pub fn capture_region_ocr(_x: i32, _y: i32, _width: i32, _height: i32) -> Result<String, String> {
+pub fn capture_region_ocr(
+    _x: i32,
+    _y: i32,
+    _width: i32,
+    _height: i32,
+    _source_lang: &str,
+) -> Result<String, String> {
     Err("Region OCR runs natively on Windows (use Test Sandbox on Linux)".to_string())
 }

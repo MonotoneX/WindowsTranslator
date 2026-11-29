@@ -9,6 +9,7 @@ mod linux;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureSource {
+    Selection,
     UiAutomation,
     Ocr,
     Mock,
@@ -32,6 +33,14 @@ pub struct VirtualScreen {
     pub height: i32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct CaptureBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct CaptureResult {
     pub word: Option<String>,
@@ -39,16 +48,18 @@ pub struct CaptureResult {
     pub source: CaptureSource,
     pub cursor_x: i32,
     pub cursor_y: i32,
+    pub bounds: Option<CaptureBounds>,
 }
 
 pub trait ScreenReader {
     /// Returns current cursor coordinates and key/button states.
     fn cursor_state(&self, modifier: ModifierKey, snip_hotkey: SnipHotkey) -> Option<CursorState>;
 
-    /// Reads text at the given screen coordinates:
-    /// 1) Direct selectable text via UI Automation (fast, exact)
-    /// 2) Fallback to OCR on a small crop around the cursor (images, videos, games)
-    fn capture_at(&mut self, x: i32, y: i32) -> Option<CaptureResult>;
+    /// Reads text for the current trigger:
+    /// 1) Currently selected text in the focused app (independent of mouse position)
+    /// 2) Direct selectable text under cursor via UI Automation
+    /// 3) Fallback to OCR on a small crop around the cursor
+    fn capture_at(&mut self, x: i32, y: i32, source_lang: &str) -> Option<CaptureResult>;
 }
 
 pub fn create_screen_reader() -> Box<dyn ScreenReader> {
@@ -73,14 +84,20 @@ pub fn virtual_screen_bounds() -> VirtualScreen {
     }
 }
 
-pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<String, String> {
+pub fn capture_region_ocr(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    source_lang: &str,
+) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        windows::capture_region_ocr(x, y, width, height)
+        windows::capture_region_ocr(x, y, width, height, source_lang)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        linux::capture_region_ocr(x, y, width, height)
+        linux::capture_region_ocr(x, y, width, height, source_lang)
     }
 }
 
@@ -90,22 +107,22 @@ pub fn clean_word(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-');
-    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_ascii_alphabetic()) {
+    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
         None
     } else {
         Some(trimmed.to_string())
     }
 }
 
-/// Helper to clean an extracted line/sentence.
+/// Helper to clean an extracted line/sentence/selection.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn clean_sentence(raw: &str) -> Option<String> {
     let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
-    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_ascii_alphabetic()) {
+    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphabetic()) {
         None
     } else {
-        Some(trimmed.chars().take(360).collect())
+        Some(trimmed.chars().take(1500).collect())
     }
 }
 
@@ -117,6 +134,7 @@ mod tests {
     fn cleans_punctuation_around_words() {
         assert_eq!(clean_word("  \"resilient,\" "), Some("resilient".to_string()));
         assert_eq!(clean_word("don't!"), Some("don't".to_string()));
+        assert_eq!(clean_word("مرحباً!"), Some("مرحباً".to_string()));
         assert_eq!(clean_word("12345"), None);
     }
 

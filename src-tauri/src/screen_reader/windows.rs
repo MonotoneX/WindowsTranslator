@@ -1,6 +1,6 @@
 use super::{
-    clean_sentence, clean_word, CaptureResult, CaptureSource, CursorState, ScreenReader,
-    VirtualScreen,
+    clean_sentence, clean_word, CaptureBounds, CaptureResult, CaptureSource, CursorState,
+    ScreenReader, VirtualScreen,
 };
 use crate::config::{ModifierKey, SnipHotkey};
 use std::ffi::c_void;
@@ -19,13 +19,17 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Ole::{
+    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
+    SafeArrayUnaccessData,
+};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationValuePattern,
-    TextUnit_Line, TextUnit_Word, UIA_ButtonControlTypeId,
-    UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId, UIA_TreeItemControlTypeId,
-    UIA_ValuePatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+    IUIAutomationTextRange, IUIAutomationValuePattern, TextUnit_Line, TextUnit_Word,
+    UIA_ButtonControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId,
+    UIA_TreeItemControlTypeId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN,
@@ -42,6 +46,7 @@ const OCR_CAPTURE_HEIGHT: i32 = 180;
 pub struct WindowsScreenReader {
     uia: Option<IUIAutomation>,
     ocr_engine: Option<OcrEngine>,
+    ocr_lang: String,
     initialized: bool,
 }
 
@@ -50,28 +55,54 @@ impl WindowsScreenReader {
         Self {
             uia: None,
             ocr_engine: None,
+            ocr_lang: String::new(),
             initialized: false,
         }
     }
 
     /// Lazily initialize COM, UI Automation, and Windows OCR on the worker thread.
-    fn ensure_initialized(&mut self) {
-        if self.initialized {
-            return;
-        }
-        self.initialized = true;
-
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            if let Ok(automation) = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) {
-                self.uia = Some(automation);
+    fn ensure_initialized(&mut self, source_lang: &str) {
+        if !self.initialized {
+            self.initialized = true;
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                if let Ok(automation) = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                {
+                    self.uia = Some(automation);
+                }
             }
         }
 
-        self.ocr_engine = create_ocr_engine();
+        if self.ocr_engine.is_none() || self.ocr_lang != source_lang {
+            self.ocr_engine = create_ocr_engine(source_lang);
+            self.ocr_lang = source_lang.to_string();
+        }
     }
 
-    fn try_ui_automation(&self, x: i32, y: i32) -> Option<(Option<String>, Option<String>)> {
+    /// Checks whether the user currently has text selected in the focused element (or element under cursor).
+    fn try_selected_text(&self, x: i32, y: i32) -> Option<(String, Option<CaptureBounds>)> {
+        let uia = self.uia.as_ref()?;
+
+        if let Ok(focused) = unsafe { uia.GetFocusedElement() } {
+            if let Some(found) = extract_selection_from_element(&focused) {
+                return Some(found);
+            }
+        }
+
+        if let Ok(at_pt) = unsafe { uia.ElementFromPoint(POINT { x, y }) } {
+            if let Some(found) = extract_selection_from_element(&at_pt) {
+                return Some(found);
+            }
+        }
+
+        None
+    }
+
+    fn try_ui_automation(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> Option<(Option<String>, Option<String>, Option<CaptureBounds>)> {
         let uia = self.uia.as_ref()?;
         let pt = POINT { x, y };
 
@@ -82,24 +113,29 @@ impl WindowsScreenReader {
             unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
         {
             if let Ok(range) = unsafe { text_pattern.RangeFromPoint(pt) } {
+                let mut word_bounds = None;
                 let word = unsafe {
                     range.Clone().ok().and_then(|r| {
                         r.ExpandToEnclosingUnit(TextUnit_Word).ok()?;
+                        word_bounds = get_range_bounds(&r);
                         let bstr = r.GetText(128).ok()?;
                         clean_word(&bstr.to_string())
                     })
                 };
 
+                let mut line_bounds = None;
                 let sentence = unsafe {
                     range.Clone().ok().and_then(|r| {
                         r.ExpandToEnclosingUnit(TextUnit_Line).ok()?;
+                        line_bounds = get_range_bounds(&r);
                         let bstr = r.GetText(360).ok()?;
                         clean_sentence(&bstr.to_string())
                     })
                 };
 
                 if word.is_some() || sentence.is_some() {
-                    return Some((word, sentence));
+                    let bounds = line_bounds.or(word_bounds);
+                    return Some((word, sentence, bounds));
                 }
             }
         }
@@ -125,11 +161,24 @@ impl WindowsScreenReader {
             return None;
         }
 
-        // Reject huge containers so hovering over an image or video inside a document falls through to OCR
-        if let Ok(rect) = unsafe { element.CurrentBoundingRectangle() } {
+        let elem_bounds = unsafe { element.CurrentBoundingRectangle().ok() }.and_then(|rect| {
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
-            if width <= 0 || height <= 0 || (width > 1200 && height > 240) {
+            if width <= 0 || height <= 0 {
+                None
+            } else {
+                Some(CaptureBounds {
+                    x: rect.left,
+                    y: rect.top,
+                    width,
+                    height,
+                })
+            }
+        });
+
+        // Reject huge containers so hovering over an image or video inside a document falls through to OCR
+        if let Some(b) = elem_bounds {
+            if b.width > 1200 && b.height > 240 {
                 return None;
             }
         }
@@ -151,15 +200,16 @@ impl WindowsScreenReader {
         }?;
 
         let sentence = clean_sentence(&raw_text)?;
-        let word = sentence
-            .split_whitespace()
-            .next()
-            .and_then(clean_word);
+        let word = sentence.split_whitespace().next().and_then(clean_word);
 
-        Some((word, Some(sentence)))
+        Some((word, Some(sentence), elem_bounds))
     }
 
-    fn try_ocr(&self, x: i32, y: i32) -> Option<(Option<String>, Option<String>)> {
+    fn try_ocr(
+        &self,
+        x: i32,
+        y: i32,
+    ) -> Option<(Option<String>, Option<String>, Option<CaptureBounds>)> {
         let engine = self.ocr_engine.as_ref()?;
 
         let (vx, vy, vw, vh) = unsafe {
@@ -194,7 +244,7 @@ impl WindowsScreenReader {
         let local_y = (y - top) as f32;
 
         let lines = ocr_result.Lines().ok()?;
-        let mut best_match: Option<(f32, String, String)> = None;
+        let mut best_match: Option<(f32, String, String, CaptureBounds)> = None;
 
         for line in lines {
             let line_text = match line.Text() {
@@ -206,6 +256,13 @@ impl WindowsScreenReader {
                 Err(_) => continue,
             };
 
+            // Compute full line bounding box in screen coords
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+            let mut word_entries = Vec::new();
+
             for word in words {
                 let rect = match word.BoundingRect() {
                     Ok(r) => r,
@@ -215,8 +272,25 @@ impl WindowsScreenReader {
                     Ok(t) => t.to_string(),
                     Err(_) => continue,
                 };
+                min_x = min_x.min(rect.X);
+                min_y = min_y.min(rect.Y);
+                max_x = max_x.max(rect.X + rect.Width);
+                max_y = max_y.max(rect.Y + rect.Height);
+                word_entries.push((rect, word_text));
+            }
 
-                // Distance from cursor to the word's bounding rect (0.0 if directly inside)
+            let line_bounds = if min_x < max_x && min_y < max_y {
+                Some(CaptureBounds {
+                    x: left + min_x.floor() as i32,
+                    y: top + min_y.floor() as i32,
+                    width: (max_x - min_x).ceil().max(1.0) as i32,
+                    height: (max_y - min_y).ceil().max(1.0) as i32,
+                })
+            } else {
+                None
+            };
+
+            for (rect, word_text) in word_entries {
                 let dx = if local_x < rect.X {
                     rect.X - local_x
                 } else if local_x > rect.X + rect.Width {
@@ -236,22 +310,28 @@ impl WindowsScreenReader {
                 if dist <= 26.0 {
                     let is_better = match &best_match {
                         None => true,
-                        Some((best_dist, _, _)) => dist < *best_dist,
+                        Some((best_dist, _, _, _)) => dist < *best_dist,
                     };
                     if is_better {
-                        best_match = Some((dist, word_text, line_text.clone()));
+                        let bounds = line_bounds.unwrap_or(CaptureBounds {
+                            x: left + rect.X.floor() as i32,
+                            y: top + rect.Y.floor() as i32,
+                            width: rect.Width.ceil().max(1.0) as i32,
+                            height: rect.Height.ceil().max(1.0) as i32,
+                        });
+                        best_match = Some((dist, word_text, line_text.clone(), bounds));
                     }
                 }
             }
         }
 
-        let (_, raw_word, raw_line) = best_match?;
+        let (_, raw_word, raw_line, bounds) = best_match?;
         let word = clean_word(&raw_word);
         let sentence = clean_sentence(&raw_line);
         if word.is_none() && sentence.is_none() {
             return None;
         }
-        Some((word, sentence))
+        Some((word, sentence, Some(bounds)))
     }
 }
 
@@ -280,30 +360,148 @@ impl ScreenReader for WindowsScreenReader {
         })
     }
 
-    fn capture_at(&mut self, x: i32, y: i32) -> Option<CaptureResult> {
-        self.ensure_initialized();
+    fn capture_at(&mut self, x: i32, y: i32, source_lang: &str) -> Option<CaptureResult> {
+        self.ensure_initialized(source_lang);
 
-        if let Some((word, sentence)) = self.try_ui_automation(x, y) {
+        // 1. Selected text takes priority over cursor position
+        if let Some((selected, bounds)) = self.try_selected_text(x, y) {
+            return Some(CaptureResult {
+                word: None,
+                sentence: Some(selected),
+                source: CaptureSource::Selection,
+                cursor_x: x,
+                cursor_y: y,
+                bounds,
+            });
+        }
+
+        // 2. Direct selectable text under cursor via UI Automation
+        if let Some((word, sentence, bounds)) = self.try_ui_automation(x, y) {
             return Some(CaptureResult {
                 word,
                 sentence,
                 source: CaptureSource::UiAutomation,
                 cursor_x: x,
                 cursor_y: y,
+                bounds,
             });
         }
 
-        if let Some((word, sentence)) = self.try_ocr(x, y) {
+        // 3. Fallback to Windows OCR around cursor
+        if let Some((word, sentence, bounds)) = self.try_ocr(x, y) {
             return Some(CaptureResult {
                 word,
                 sentence,
                 source: CaptureSource::Ocr,
                 cursor_x: x,
                 cursor_y: y,
+                bounds,
             });
         }
 
         None
+    }
+}
+
+fn extract_selection_from_element(
+    element: &IUIAutomationElement,
+) -> Option<(String, Option<CaptureBounds>)> {
+    let text_pattern = unsafe {
+        element
+            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            .ok()?
+    };
+    let ranges = unsafe { text_pattern.GetSelection().ok()? };
+    let count = unsafe { ranges.Length().ok()? };
+    if count <= 0 {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    let mut union_bounds: Option<CaptureBounds> = None;
+
+    for i in 0..count {
+        let Ok(range) = (unsafe { ranges.GetElement(i) }) else {
+            continue;
+        };
+        let Ok(bstr) = (unsafe { range.GetText(1500) }) else {
+            continue;
+        };
+        let text = bstr.to_string();
+        if !text.trim().is_empty() {
+            parts.push(text);
+            if let Some(b) = unsafe { get_range_bounds(&range) } {
+                union_bounds = Some(match union_bounds {
+                    None => b,
+                    Some(prev) => merge_bounds(prev, b),
+                });
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        return None;
+    }
+    let cleaned = clean_sentence(&parts.join(" "))?;
+    Some((cleaned, union_bounds))
+}
+
+unsafe fn get_range_bounds(range: &IUIAutomationTextRange) -> Option<CaptureBounds> {
+    let psa = range.GetBoundingRectangles().ok()?;
+    if psa.is_null() {
+        return None;
+    }
+
+    let mut result = None;
+    if let (Ok(lbound), Ok(ubound)) = (SafeArrayGetLBound(psa, 1), SafeArrayGetUBound(psa, 1)) {
+        let count = (ubound - lbound + 1) as usize;
+        if count >= 4 && count % 4 == 0 {
+            let mut data_ptr: *mut c_void = null_mut();
+            if SafeArrayAccessData(psa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
+                let slice = std::slice::from_raw_parts(data_ptr as *const f64, count);
+                let mut min_x = f64::MAX;
+                let mut min_y = f64::MAX;
+                let mut max_x = f64::MIN;
+                let mut max_y = f64::MIN;
+
+                for chunk in slice.chunks_exact(4) {
+                    let (left, top, width, height) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+                    if width > 0.0 && height > 0.0 {
+                        min_x = min_x.min(left);
+                        min_y = min_y.min(top);
+                        max_x = max_x.max(left + width);
+                        max_y = max_y.max(top + height);
+                    }
+                }
+
+                let _ = SafeArrayUnaccessData(psa);
+
+                if min_x < max_x && min_y < max_y {
+                    result = Some(CaptureBounds {
+                        x: min_x.floor() as i32,
+                        y: min_y.floor() as i32,
+                        width: (max_x - min_x).ceil().max(1.0) as i32,
+                        height: (max_y - min_y).ceil().max(1.0) as i32,
+                    });
+                }
+            }
+        }
+    }
+
+    let _ = SafeArrayDestroy(psa);
+    result
+}
+
+fn merge_bounds(a: CaptureBounds, b: CaptureBounds) -> CaptureBounds {
+    let min_x = a.x.min(b.x);
+    let min_y = a.y.min(b.y);
+    let max_x = (a.x + a.width).max(b.x + b.width);
+    let max_y = (a.y + a.height).max(b.y + b.height);
+    CaptureBounds {
+        x: min_x,
+        y: min_y,
+        width: (max_x - min_x).max(1),
+        height: (max_y - min_y).max(1),
     }
 }
 
@@ -352,7 +550,13 @@ pub fn virtual_screen_bounds() -> VirtualScreen {
     }
 }
 
-pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<String, String> {
+pub fn capture_region_ocr(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    source_lang: &str,
+) -> Result<String, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
@@ -369,8 +573,8 @@ pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<Str
         return Err("Selected region is too small".to_string());
     }
 
-    let engine = create_ocr_engine()
-        .ok_or_else(|| "Windows OCR engine unavailable (install English language pack)".to_string())?;
+    let engine = create_ocr_engine(source_lang)
+        .ok_or_else(|| "Windows OCR engine unavailable (install OCR language pack)".to_string())?;
     let pixels = capture_screen_bgra(left, top, w, h)
         .ok_or_else(|| "Failed to capture selected screen region".to_string())?;
     let bitmap = bgra_to_software_bitmap(&pixels, w, h)
@@ -398,14 +602,21 @@ pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<Str
 
     let joined = collected.join(" ");
     let cleaned = joined.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_alphabetic()) {
-        return Err("No English text found in selected region".to_string());
+    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_alphabetic()) {
+        return Err("No readable text found in selected region".to_string());
     }
 
-    Ok(cleaned.chars().take(1200).collect())
+    Ok(cleaned.chars().take(1500).collect())
 }
 
-fn create_ocr_engine() -> Option<OcrEngine> {
+fn create_ocr_engine(source_lang: &str) -> Option<OcrEngine> {
+    if !source_lang.is_empty() && source_lang != "auto" {
+        if let Ok(lang) = Language::CreateLanguage(&HSTRING::from(source_lang)) {
+            if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                return Some(engine);
+            }
+        }
+    }
     if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("en-US")) {
         if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
             return Some(engine);
