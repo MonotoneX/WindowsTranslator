@@ -4821,7 +4821,7 @@ dependencies = [
 
 [[package]]
 name = "windows-translator"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lru",
  "reqwest 0.12.28",
