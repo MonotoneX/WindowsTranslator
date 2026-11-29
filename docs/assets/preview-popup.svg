@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340" role="img" aria-label="WindowsTranslator Floating Popup Dark and Light Theme Preview">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#130a2c"/>
+      <stop offset="50%" stop-color="#1b0f42"/>
+      <stop offset="100%" stop-color="#28145e"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1ef0cf"/>
+      <stop offset="100%" stop-color="#1ac2ee"/>
+    </linearGradient>
+    <linearGradient id="brandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1ef0cf"/>
+      <stop offset="50%" stop-color="#1ac2ee"/>
+      <stop offset="100%" stop-color="#f4438a"/>
+    </linearGradient>
+    <filter id="shadowDark" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#070316" flood-opacity="0.6"/>
+    </filter>
+    <filter id="shadowLight" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1c1042" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="920" height="340" rx="20" fill="url(#bgGrad)"/>
+  <circle cx="130" cy="40" r="140" fill="#1ef0cf" opacity="0.08"/>
+  <circle cx="800" cy="290" r="160" fill="#f4438a" opacity="0.1"/>
+
+  <!-- Section labels -->
+  <text x="52" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">DARK THEME — HOVER &amp; CAPTURE HIGHLIGHT</text>
+  <text x="492" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">LIGHT THEME — SELECTION &amp; TOUCH BUBBLE</text>
+
+  <!-- Left: Simulated highlighted text -->
+  <rect x="52" y="60" width="128" height="30" rx="7" fill="rgba(30,240,207,0.12)" stroke="#1ef0cf" stroke-width="2"/>
+  <text x="66" y="80" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="600">resilient</text>
+  <text x="190" y="80" fill="#8b7eb5" font-family="Segoe UI, system-ui, sans-serif" font-size="13">desktop apps stay fast.</text>
+
+  <!-- Left: Dark Popup Card -->
+  <g filter="url(#shadowDark)">
+    <rect x="52" y="106" width="388" height="196" rx="14" fill="#1a0e3d" stroke="rgba(30,240,207,0.34)" stroke-width="1.4"/>
+    <!-- Header -->
+    <rect x="68" y="122" width="44" height="20" rx="10" fill="rgba(34,235,208,0.18)"/>
+    <text x="90" y="136" text-anchor="middle" fill="#22ebd0" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="700">TEXT</text>
+    <rect x="118" y="122" width="56" height="20" rx="10" fill="rgba(167,139,250,0.18)"/>
+    <text x="146" y="136" text-anchor="middle" fill="#c4b5fd" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="700">EN → AR</text>
+    <!-- Buttons -->
+    <rect x="282" y="119" width="44" height="26" rx="7" fill="rgba(255,255,255,0.09)"/>
+    <text x="304" y="136" text-anchor="middle" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600">Snip</text>
+    <rect x="332" y="119" width="48" height="26" rx="7" fill="rgba(255,255,255,0.09)"/>
+    <text x="356" y="136" text-anchor="middle" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600">Copy</text>
+    <rect x="386" y="119" width="36" height="26" rx="7" fill="rgba(255,91,146,0.2)"/>
+    <text x="404" y="137" text-anchor="middle" fill="#ff7aa8" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">×</text>
+    <!-- Word -->
+    <text x="420" y="182" text-anchor="end" fill="#ffffff" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="22" font-weight="700">مرن / صامد</text>
+    <text x="68" y="204" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12">resilient</text>
+    <!-- Divider -->
+    <line x1="68" y1="220" x2="424" y2="220" stroke="rgba(167,139,250,0.22)" stroke-width="1"/>
+    <!-- Sentence -->
+    <text x="420" y="252" text-anchor="end" fill="#e4defa" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="15.5" font-weight="500">تطبيقات سطح المكتب الحديثة يجب أن تكون سريعة ومرنة.</text>
+    <text x="68" y="280" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">Modern desktop apps should be fast and resilient.</text>
+  </g>
+
+  <!-- Right: Light Popup Card -->
+  <g filter="url(#shadowLight)">
+    <rect x="492" y="66" width="376" height="176" rx="14" fill="#ffffff" stroke="rgba(46,22,107,0.16)" stroke-width="1.4"/>
+    <!-- Header -->
+    <rect x="508" y="82" width="66" height="20" rx="10" fill="rgba(2,132,199,0.13)"/>
+    <text x="541" y="96" text-anchor="middle" fill="#0284c7" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="700">SELECTED</text>
+    <rect x="580" y="82" width="56" height="20" rx="10" fill="rgba(46,22,107,0.08)"/>
+    <text x="608" y="96" text-anchor="middle" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="10" font-weight="700">EN → AR</text>
+    <!-- Buttons -->
+    <rect x="710" y="79" width="44" height="26" rx="7" fill="rgba(46,22,107,0.07)"/>
+    <text x="732" y="96" text-anchor="middle" fill="#1c1042" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600">Snip</text>
+    <rect x="760" y="79" width="48" height="26" rx="7" fill="rgba(13,148,136,0.14)"/>
+    <text x="784" y="96" text-anchor="middle" fill="#0d9488" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="700">Copied!</text>
+    <rect x="814" y="79" width="36" height="26" rx="7" fill="rgba(225,29,116,0.12)"/>
+    <text x="832" y="97" text-anchor="middle" fill="#e11d74" font-family="Segoe UI, system-ui, sans-serif" font-size="15" font-weight="700">×</text>
+    <!-- Translated selection -->
+    <text x="848" y="142" text-anchor="end" fill="#1c1042" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="18" font-weight="700">ترجمة فورية لأي نص على شاشتك</text>
+    <text x="848" y="168" text-anchor="end" fill="#2e1d63" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="15">سواء كان نصاً محدداً أو صورة أو فيديو.</text>
+    <line x1="508" y1="186" x2="852" y2="186" stroke="rgba(46,22,107,0.12)" stroke-width="1"/>
+    <text x="508" y="210" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">Instant translation for any text on your screen —</text>
+    <text x="508" y="226" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">selectable text, images, or videos.</text>
+  </g>
+
+  <!-- Right Bottom: Floating Touch Bubble Preview -->
+  <g filter="url(#shadowDark)">
+    <rect x="492" y="260" width="376" height="54" rx="12" fill="rgba(29,17,66,0.9)" stroke="rgba(244,67,138,0.32)" stroke-width="1.2"/>
+    <circle cx="526" cy="287" r="20" fill="url(#brandGrad)" stroke="rgba(255,255,255,0.65)" stroke-width="1.5"/>
+    <text x="526" y="292" text-anchor="middle" fill="#140a2e" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="800">A文</text>
+    <text x="560" y="283" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="700">Floating Touch Button (Surface Pro)</text>
+    <text x="560" y="301" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="11">Tap to translate selection or snip with Finger / Pen • Drag to move</text>
+  </g>
+</svg>
