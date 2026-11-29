@@ -77,7 +77,8 @@ function updateLangBadge(sourceLang: string, targetLang: string) {
 }
 
 async function fitWindowToCard() {
-  await new Promise((r) => requestAnimationFrame(r));
+  // Read layout synchronously without waiting on requestAnimationFrame, which WebView2
+  // can throttle on unfocused WS_EX_NOACTIVATE windows.
   const rect = card.getBoundingClientRect();
   const width = 396;
   const height = Math.max(96, Math.min(480, Math.ceil(rect.height + 14)));

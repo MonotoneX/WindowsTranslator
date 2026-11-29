@@ -150,6 +150,7 @@ pub fn hide_highlight_window(app: &AppHandle) {
                     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
                     let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
                 }
+                return;
             }
         }
         let _ = win.hide();
@@ -607,12 +608,17 @@ pub fn hide_popup_window(app: &AppHandle, popup_hovered: &AtomicBool) {
     if let Some(popup) = app.get_webview_window("popup") {
         #[cfg(target_os = "windows")]
         {
+            // Hide at the Win32 HWND level without calling `popup.hide()`, so WebView2 keeps
+            // `ICoreWebView2Controller::IsVisible = true` and never throttles/freezes JS & rendering
+            // when the popup is later shown via `SWP_NOACTIVATE | SWP_SHOWWINDOW`.
             if let Ok(hwnd) = popup.hwnd() {
                 unsafe {
                     use windows::Win32::Foundation::HWND;
                     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
                     let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
                 }
+                let _ = app.emit("translation-hidden", ());
+                return;
             }
         }
         let _ = popup.hide();

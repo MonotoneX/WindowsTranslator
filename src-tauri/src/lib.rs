@@ -718,6 +718,24 @@ pub fn run() {
             });
 
             configure_overlay_windows(app.handle());
+            #[cfg(target_os = "windows")]
+            {
+                // Prime WebView2 controller visibility once while off-screen, then hide via Win32
+                // SW_HIDE so unfocused overlay windows always paint immediately without waiting for focus.
+                for label in ["popup", "highlight"] {
+                    if let Some(win) = app.get_webview_window(label) {
+                        let _ = win.set_position(PhysicalPosition::new(-10000, -10000));
+                        let _ = win.show();
+                        if let Ok(hwnd) = win.hwnd() {
+                            unsafe {
+                                use windows::Win32::Foundation::HWND;
+                                use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                                let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
+                            }
+                        }
+                    }
+                }
+            }
             sync_touch_bubble(app.handle(), show_touch, touch_size);
 
             // Start minimized in the tray when launched automatically at Windows login
