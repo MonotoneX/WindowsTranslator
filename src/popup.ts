@@ -1,10 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import type { CaptureSource, ErrorPayload, LoadingPayload, TranslationPayload } from "./types";
+import {
+  applyTheme,
+  isRtlLang,
+  type AppSettings,
+  type CaptureSource,
+  type ErrorPayload,
+  type LoadingPayload,
+  type TranslationPayload,
+} from "./types";
 
 const card = document.getElementById("card") as HTMLDivElement;
 const sourceBadge = document.getElementById("source-badge") as HTMLSpanElement;
+const langBadge = document.getElementById("lang-badge") as HTMLSpanElement;
+const snipBtn = document.getElementById("snip-btn") as HTMLButtonElement;
 const copyBtn = document.getElementById("copy-btn") as HTMLButtonElement;
 const closeBtn = document.getElementById("close-btn") as HTMLButtonElement;
 
@@ -14,16 +24,16 @@ const errorState = document.getElementById("error-state") as HTMLDivElement;
 const resultState = document.getElementById("result-state") as HTMLDivElement;
 
 const wordBlock = document.getElementById("word-block") as HTMLDivElement;
-const wordAr = document.getElementById("word-ar") as HTMLDivElement;
-const wordEn = document.getElementById("word-en") as HTMLDivElement;
+const wordTranslated = document.getElementById("word-translated") as HTMLDivElement;
+const wordOriginal = document.getElementById("word-original") as HTMLDivElement;
 const divider = document.getElementById("divider") as HTMLDivElement;
 const sentenceBlock = document.getElementById("sentence-block") as HTMLDivElement;
-const sentenceAr = document.getElementById("sentence-ar") as HTMLDivElement;
-const sentenceEn = document.getElementById("sentence-en") as HTMLDivElement;
+const sentenceTranslated = document.getElementById("sentence-translated") as HTMLDivElement;
+const sentenceOriginal = document.getElementById("sentence-original") as HTMLDivElement;
 
 let dismissTimer: number | null = null;
 let isHovered = false;
-let latestArabicText = "";
+let latestTranslatedText = "";
 let lastDismissMs = 6000;
 
 function clearDismissTimer() {
@@ -48,23 +58,29 @@ async function hidePopup() {
 }
 
 function updateSourceBadge(source: CaptureSource) {
+  sourceBadge.classList.remove("is-ocr", "is-selection");
   if (source === "ocr") {
     sourceBadge.textContent = "OCR";
     sourceBadge.classList.add("is-ocr");
+  } else if (source === "selection") {
+    sourceBadge.textContent = "SELECTED";
+    sourceBadge.classList.add("is-selection");
   } else if (source === "ui_automation") {
     sourceBadge.textContent = "TEXT";
-    sourceBadge.classList.remove("is-ocr");
   } else {
     sourceBadge.textContent = "PREVIEW";
-    sourceBadge.classList.remove("is-ocr");
   }
+}
+
+function updateLangBadge(sourceLang: string, targetLang: string) {
+  langBadge.textContent = `${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()}`;
 }
 
 async function fitWindowToCard() {
   await new Promise((r) => requestAnimationFrame(r));
   const rect = card.getBoundingClientRect();
-  const width = 376;
-  const height = Math.max(96, Math.min(460, Math.ceil(rect.height + 14)));
+  const width = 396;
+  const height = Math.max(96, Math.min(480, Math.ceil(rect.height + 14)));
   try {
     await getCurrentWindow().setSize(new LogicalSize(width, height));
   } catch {
@@ -73,9 +89,9 @@ async function fitWindowToCard() {
 }
 
 async function handleCopy() {
-  if (!latestArabicText) return;
+  if (!latestTranslatedText) return;
   try {
-    await navigator.clipboard.writeText(latestArabicText);
+    await navigator.clipboard.writeText(latestTranslatedText);
     copyBtn.textContent = "Copied!";
     window.setTimeout(() => {
       copyBtn.textContent = "Copy";
@@ -87,6 +103,24 @@ async function handleCopy() {
     }, 1200);
   }
 }
+
+async function handleSnip() {
+  clearDismissTimer();
+  isHovered = false;
+  await invoke("start_region_snip");
+}
+
+snipBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void handleSnip();
+});
+
+snipBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void handleSnip();
+});
 
 copyBtn.addEventListener("pointerdown", (e) => {
   e.preventDefault();
@@ -131,10 +165,23 @@ card.addEventListener("mouseleave", () => {
 });
 
 async function initListeners() {
+  try {
+    const initial = await invoke<AppSettings>("get_settings");
+    applyTheme(initial.theme);
+    updateLangBadge(initial.source_lang, initial.target_lang);
+  } catch {
+    // Keep system default theme
+  }
+
+  await listen<AppSettings>("settings-changed", ({ payload }) => {
+    applyTheme(payload.theme);
+  });
+
   await listen<LoadingPayload>("translation-loading", ({ payload }) => {
     clearDismissTimer();
     updateSourceBadge(payload.source);
-    latestArabicText = "";
+    updateLangBadge(payload.source_lang, payload.target_lang);
+    latestTranslatedText = "";
     copyBtn.textContent = "Copy";
     copyBtn.disabled = true;
 
@@ -150,24 +197,34 @@ async function initListeners() {
 
   await listen<TranslationPayload>("translation-result", ({ payload }) => {
     updateSourceBadge(payload.source);
+    updateLangBadge(payload.source_lang, payload.target_lang);
     loadingState.classList.add("hidden");
     errorState.classList.add("hidden");
     resultState.classList.remove("hidden");
+
+    const targetDir = isRtlLang(payload.target_lang) ? "rtl" : "ltr";
+    const sourceDir = isRtlLang(payload.source_lang) ? "rtl" : "ltr";
 
     const hasWord = Boolean(payload.word_ar);
     const hasSentence = Boolean(payload.sentence_ar);
 
     if (hasWord) {
-      wordAr.textContent = payload.word_ar ?? "";
-      wordEn.textContent = payload.word_en ?? "";
+      wordTranslated.dir = targetDir;
+      wordTranslated.lang = payload.target_lang;
+      wordTranslated.textContent = payload.word_ar ?? "";
+      wordOriginal.dir = sourceDir;
+      wordOriginal.textContent = payload.word_en ?? "";
       wordBlock.classList.remove("hidden");
     } else {
       wordBlock.classList.add("hidden");
     }
 
     if (hasSentence) {
-      sentenceAr.textContent = payload.sentence_ar ?? "";
-      sentenceEn.textContent = payload.sentence_en ?? "";
+      sentenceTranslated.dir = targetDir;
+      sentenceTranslated.lang = payload.target_lang;
+      sentenceTranslated.textContent = payload.sentence_ar ?? "";
+      sentenceOriginal.dir = sourceDir;
+      sentenceOriginal.textContent = payload.sentence_en ?? "";
       sentenceBlock.classList.remove("hidden");
     } else {
       sentenceBlock.classList.add("hidden");
@@ -175,13 +232,13 @@ async function initListeners() {
 
     if (hasWord && hasSentence) {
       divider.classList.remove("hidden");
-      latestArabicText = `${payload.word_ar}\n${payload.sentence_ar}`;
+      latestTranslatedText = `${payload.word_ar}\n${payload.sentence_ar}`;
     } else {
       divider.classList.add("hidden");
-      latestArabicText = payload.word_ar ?? payload.sentence_ar ?? "";
+      latestTranslatedText = payload.word_ar ?? payload.sentence_ar ?? "";
     }
 
-    copyBtn.disabled = !latestArabicText;
+    copyBtn.disabled = !latestTranslatedText;
     copyBtn.textContent = "Copy";
 
     void fitWindowToCard();
@@ -193,12 +250,13 @@ async function initListeners() {
     resultState.classList.add("hidden");
     errorState.classList.remove("hidden");
     errorState.textContent = payload.message;
-    latestArabicText = "";
+    latestTranslatedText = "";
     copyBtn.disabled = true;
 
     void fitWindowToCard();
     scheduleDismiss(Math.min(payload.auto_dismiss_ms, 3500));
   });
+
   await listen("translation-hidden", () => {
     isHovered = false;
     clearDismissTimer();

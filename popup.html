@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,10 +11,18 @@
       <div class="popup-header">
         <div class="badges">
           <span id="source-badge" class="badge badge-source">TEXT</span>
-          <span class="badge badge-lang">EN → AR</span>
+          <span id="lang-badge" class="badge badge-lang">EN → AR</span>
         </div>
         <div class="actions">
-          <button id="copy-btn" class="icon-btn" title="Copy Arabic translation" type="button">
+          <button
+            id="snip-btn"
+            class="icon-btn"
+            title="Select a screen region to translate instead"
+            type="button"
+          >
+            Snip
+          </button>
+          <button id="copy-btn" class="icon-btn" title="Copy translation" type="button">
             Copy
           </button>
           <button id="close-btn" class="icon-btn icon-close" title="Close (Esc)" type="button">
@@ -25,22 +33,22 @@
 
       <div id="loading-state" class="state hidden">
         <div class="spinner"></div>
-        <span id="loading-text" class="muted-ltr" dir="ltr">Translating...</span>
+        <span id="loading-text" class="muted-text">Translating...</span>
       </div>
 
       <div id="error-state" class="state error-text hidden"></div>
 
       <div id="result-state" class="result-body hidden">
         <div id="word-block" class="translation-block hidden">
-          <div id="word-ar" class="arabic-primary" dir="rtl" lang="ar"></div>
-          <div id="word-en" class="english-sub" dir="ltr"></div>
+          <div id="word-translated" class="translated-primary"></div>
+          <div id="word-original" class="original-sub"></div>
         </div>
 
         <div id="divider" class="divider hidden"></div>
 
         <div id="sentence-block" class="translation-block hidden">
-          <div id="sentence-ar" class="arabic-secondary" dir="rtl" lang="ar"></div>
-          <div id="sentence-en" class="english-sub" dir="ltr"></div>
+          <div id="sentence-translated" class="translated-secondary"></div>
+          <div id="sentence-original" class="original-sub"></div>
         </div>
       </div>
     </div>

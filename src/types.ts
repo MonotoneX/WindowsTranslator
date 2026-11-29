@@ -1,9 +1,9 @@
 export type TriggerMode = "modifier" | "auto" | "both";
 export type ModifierKey = "alt" | "ctrl" | "shift" | "win";
 export type LookupGranularity = "word" | "sentence" | "both";
-export type CaptureSource = "ui_automation" | "ocr" | "mock";
-export type TranslationProvider = "free" | "deepl";
+export type CaptureSource = "selection" | "ui_automation" | "ocr" | "mock";
 export type SnipHotkey = "ctrl_shift_t" | "ctrl_shift_x" | "alt_shift_t" | "alt_s";
+export type ThemeMode = "system" | "light" | "dark";
 
 export interface AppSettings {
   enabled: boolean;
@@ -12,9 +12,10 @@ export interface AppSettings {
   pause_delay_ms: number;
   granularity: LookupGranularity;
   auto_dismiss_ms: number;
-  translation_provider: TranslationProvider;
-  deepl_api_key: string;
+  source_lang: string;
+  target_lang: string;
   snip_hotkey: SnipHotkey;
+  theme: ThemeMode;
 }
 
 export interface TranslationPayload {
@@ -24,15 +25,30 @@ export interface TranslationPayload {
   sentence_ar: string | null;
   source: CaptureSource;
   granularity: LookupGranularity;
+  source_lang: string;
+  target_lang: string;
   auto_dismiss_ms: number;
 }
 
 export interface LoadingPayload {
   source: CaptureSource;
+  source_lang: string;
+  target_lang: string;
   preview_text: string;
 }
 
 export interface ErrorPayload {
   message: string;
   auto_dismiss_ms: number;
+}
+
+const RTL_LANGS = new Set(["ar", "he", "fa", "ur", "yi", "ps", "sd", "ug"]);
+
+export function isRtlLang(code: string): boolean {
+  const base = code.trim().toLowerCase().split("-")[0];
+  return RTL_LANGS.has(base);
+}
+
+export function applyTheme(theme: ThemeMode) {
+  document.documentElement.dataset.theme = theme;
 }
