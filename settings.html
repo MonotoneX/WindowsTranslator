@@ -161,12 +161,38 @@
         </div>
 
         <div class="field">
+          <div class="toggle-row">
+            <div>
+              <label for="highlight-toggle">Capture Highlight Overlay</label>
+              <p class="hint">Briefly outline the captured screen area when triggering translation.</p>
+            </div>
+            <label class="switch switch-sm">
+              <input id="highlight-toggle" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="toggle-row">
+            <div>
+              <label for="auto-dismiss-toggle">Popup Auto-Dismiss Timeout</label>
+              <p class="hint">Disable to keep the popup open until you click outside, press ×, or press Esc.</p>
+            </div>
+            <label class="switch switch-sm">
+              <input id="auto-dismiss-toggle" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field" id="auto-dismiss-slider-field">
           <div class="label-row">
-            <label for="auto-dismiss">Popup Auto-Dismiss</label>
+            <label for="auto-dismiss">Auto-Dismiss Delay</label>
             <span id="auto-dismiss-value" class="value-pill">6.0 s</span>
           </div>
           <input id="auto-dismiss" type="range" min="2000" max="15000" step="500" value="6000" />
-          <p class="hint">Hover over the popup at any time to keep it open and copy the translation.</p>
+          <p class="hint">Hover over the popup at any time to pause the countdown and copy the translation.</p>
         </div>
       </section>
 

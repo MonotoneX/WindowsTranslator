@@ -101,16 +101,20 @@ async fn complete_region_snip(
             .await
             .map_err(|e| format!("Region OCR task failed: {e}"))?;
 
-    flash_capture_highlight(
-        &app,
-        CaptureBounds {
-            x,
-            y,
-            width,
-            height,
-        },
-        CaptureSource::Ocr,
-    );
+    if cfg.show_capture_highlight {
+        flash_capture_highlight(
+            &app,
+            CaptureBounds {
+                x,
+                y,
+                width,
+                height,
+            },
+            CaptureSource::Ocr,
+        );
+    }
+
+    let auto_dismiss_ms = cfg.effective_auto_dismiss_ms();
 
     match ocr_res {
         Ok(text) => {
@@ -134,7 +138,7 @@ async fn complete_region_snip(
                 LookupGranularity::Sentence,
                 &cfg.source_lang,
                 &cfg.target_lang,
-                cfg.auto_dismiss_ms,
+                auto_dismiss_ms,
             )
             .await;
             Ok(())
@@ -145,7 +149,7 @@ async fn complete_region_snip(
                 "translation-error",
                 ErrorPayload {
                     message: err,
-                    auto_dismiss_ms: cfg.auto_dismiss_ms,
+                    auto_dismiss_ms,
                 },
             );
             Ok(())
@@ -202,7 +206,7 @@ async fn test_translate_popup(
         cfg.granularity,
         &cfg.source_lang,
         &cfg.target_lang,
-        cfg.auto_dismiss_ms,
+        cfg.effective_auto_dismiss_ms(),
     )
     .await;
 

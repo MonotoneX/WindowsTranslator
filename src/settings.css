@@ -132,6 +132,27 @@ label {
   align-items: center;
 }
 
+.toggle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch.switch-sm {
+  width: 40px;
+  height: 22px;
+}
+
+.switch.switch-sm .slider::before {
+  width: 16px;
+  height: 16px;
+}
+
+.switch.switch-sm input:checked + .slider::before {
+  transform: translateX(18px);
+}
+
 .value-pill {
   font-size: 12px;
   font-weight: 600;

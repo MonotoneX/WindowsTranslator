@@ -298,8 +298,10 @@ pub fn spawn_hover_loop(
                 continue;
             }
 
-            if let Some(bounds) = capture.bounds {
-                flash_capture_highlight(&app, bounds, capture.source);
+            if cfg.show_capture_highlight {
+                if let Some(bounds) = capture.bounds {
+                    flash_capture_highlight(&app, bounds, capture.source);
+                }
             }
 
             let preview_text = want_word
@@ -309,7 +311,7 @@ pub fn spawn_hover_loop(
 
             let app_clone = app.clone();
             let translator_clone = translator.clone();
-            let auto_dismiss_ms = cfg.auto_dismiss_ms;
+            let auto_dismiss_ms = cfg.effective_auto_dismiss_ms();
             let source_lang = cfg.source_lang.clone();
             let target_lang = cfg.target_lang.clone();
             let source = capture.source;

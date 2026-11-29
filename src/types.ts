@@ -11,7 +11,9 @@ export interface AppSettings {
   modifier_key: ModifierKey;
   pause_delay_ms: number;
   granularity: LookupGranularity;
+  auto_dismiss_enabled: boolean;
   auto_dismiss_ms: number;
+  show_capture_highlight: boolean;
   source_lang: string;
   target_lang: string;
   snip_hotkey: SnipHotkey;

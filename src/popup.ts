@@ -46,7 +46,7 @@ function clearDismissTimer() {
 function scheduleDismiss(ms: number) {
   lastDismissMs = ms;
   clearDismissTimer();
-  if (isHovered) return;
+  if (ms <= 0 || isHovered) return;
   dismissTimer = window.setTimeout(() => {
     void hidePopup();
   }, ms);
@@ -161,7 +161,9 @@ card.addEventListener("mouseenter", () => {
 card.addEventListener("mouseleave", () => {
   isHovered = false;
   void invoke("set_popup_hovered", { hovered: false });
-  scheduleDismiss(Math.min(lastDismissMs, 2500));
+  if (lastDismissMs > 0) {
+    scheduleDismiss(Math.min(lastDismissMs, 2500));
+  }
 });
 
 async function initListeners() {
@@ -254,7 +256,7 @@ async function initListeners() {
     copyBtn.disabled = true;
 
     void fitWindowToCard();
-    scheduleDismiss(Math.min(payload.auto_dismiss_ms, 3500));
+    scheduleDismiss(payload.auto_dismiss_ms > 0 ? Math.min(payload.auto_dismiss_ms, 3500) : 0);
   });
 
   await listen("translation-hidden", () => {

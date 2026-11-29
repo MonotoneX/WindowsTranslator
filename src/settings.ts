@@ -27,6 +27,9 @@ const snipNowBtn = document.getElementById("snip-now-btn") as HTMLButtonElement;
 
 const themeGroup = document.getElementById("theme-group") as HTMLDivElement;
 const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
+const highlightToggle = document.getElementById("highlight-toggle") as HTMLInputElement;
+const autoDismissToggle = document.getElementById("auto-dismiss-toggle") as HTMLInputElement;
+const autoDismissSliderField = document.getElementById("auto-dismiss-slider-field") as HTMLDivElement;
 const autoDismissSlider = document.getElementById("auto-dismiss") as HTMLInputElement;
 const autoDismissValue = document.getElementById("auto-dismiss-value") as HTMLSpanElement;
 
@@ -41,7 +44,9 @@ let currentSettings: AppSettings = {
   modifier_key: "alt",
   pause_delay_ms: 450,
   granularity: "both",
+  auto_dismiss_enabled: true,
   auto_dismiss_ms: 6000,
+  show_capture_highlight: true,
   source_lang: "en",
   target_lang: "ar",
   snip_hotkey: "ctrl_shift_t",
@@ -73,8 +78,13 @@ function renderSettings(settings: AppSettings) {
   setSegmentedActive(themeGroup, settings.theme);
   setSegmentedActive(granularityGroup, settings.granularity);
 
+  highlightToggle.checked = settings.show_capture_highlight;
+  autoDismissToggle.checked = settings.auto_dismiss_enabled;
   autoDismissSlider.value = String(settings.auto_dismiss_ms);
-  autoDismissValue.textContent = `${(settings.auto_dismiss_ms / 1000).toFixed(1)} s`;
+  autoDismissValue.textContent = settings.auto_dismiss_enabled
+    ? `${(settings.auto_dismiss_ms / 1000).toFixed(1)} s`
+    : "Off";
+  autoDismissSliderField.classList.toggle("disabled", !settings.auto_dismiss_enabled);
 
   modifierKeyField.classList.toggle("disabled", settings.trigger_mode === "auto");
   pauseDelayField.classList.toggle("disabled", settings.trigger_mode === "modifier");
@@ -153,6 +163,14 @@ granularityGroup.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
   if (!btn?.dataset.value) return;
   void saveSettings({ granularity: btn.dataset.value as LookupGranularity });
+});
+
+highlightToggle.addEventListener("change", () => {
+  void saveSettings({ show_capture_highlight: highlightToggle.checked });
+});
+
+autoDismissToggle.addEventListener("change", () => {
+  void saveSettings({ auto_dismiss_enabled: autoDismissToggle.checked });
 });
 
 autoDismissSlider.addEventListener("input", () => {

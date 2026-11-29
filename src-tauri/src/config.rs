@@ -52,7 +52,9 @@ pub struct AppSettings {
     pub modifier_key: ModifierKey,
     pub pause_delay_ms: u64,
     pub granularity: LookupGranularity,
+    pub auto_dismiss_enabled: bool,
     pub auto_dismiss_ms: u64,
+    pub show_capture_highlight: bool,
     pub source_lang: String,
     pub target_lang: String,
     pub snip_hotkey: SnipHotkey,
@@ -67,7 +69,9 @@ impl Default for AppSettings {
             modifier_key: ModifierKey::Alt,
             pause_delay_ms: 450,
             granularity: LookupGranularity::Both,
+            auto_dismiss_enabled: true,
             auto_dismiss_ms: 6000,
+            show_capture_highlight: true,
             source_lang: "en".to_string(),
             target_lang: "ar".to_string(),
             snip_hotkey: SnipHotkey::CtrlShiftT,
@@ -77,6 +81,14 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub fn effective_auto_dismiss_ms(&self) -> u64 {
+        if self.auto_dismiss_enabled {
+            self.auto_dismiss_ms
+        } else {
+            0
+        }
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.pause_delay_ms = self.pause_delay_ms.clamp(150, 3000);
         self.auto_dismiss_ms = self.auto_dismiss_ms.clamp(1500, 30000);
