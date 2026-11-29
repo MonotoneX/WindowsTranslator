@@ -1,7 +1,6 @@
-use crate::config::TranslationProvider;
 use lru::LruCache;
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,14 +10,14 @@ const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
 struct ProviderCooldowns {
-    google_gtx_until: Option<Instant>,
+    google_web_until: Option<Instant>,
     google_clients5_until: Option<Instant>,
     mymemory_until: Option<Instant>,
 }
 
-/// English-to-Arabic translator with an in-memory LRU cache and automatic multi-provider fallback.
-/// If Google's free endpoint returns HTTP 429, it cools down that provider and seamlessly falls back
-/// to secondary free endpoints so hover lookups stay responsive.
+/// Google Translate service modeled after `github.com/iamtraction/google-translate`
+/// (`translate.google.com/translate_a/single` with automatic GET/POST switching),
+/// backed by an in-memory LRU cache and automatic rate-limit fallbacks.
 pub struct TranslatorService {
     client: Client,
     cache: Mutex<LruCache<String, String>>,
@@ -44,83 +43,90 @@ impl TranslatorService {
         }
     }
 
-    pub async fn translate_en_to_ar(
+    pub async fn translate(
         &self,
         raw_text: &str,
-        provider: TranslationProvider,
-        deepl_api_key: &str,
+        source_lang: &str,
+        target_lang: &str,
     ) -> Result<String, String> {
         let text = normalize_input(raw_text);
         if text.is_empty() {
             return Err("Empty text".to_string());
         }
 
-        // Skip if text has no Latin letters (e.g., already Arabic or pure numbers/symbols)
-        if !text.chars().any(|c| c.is_ascii_alphabetic()) {
-            return Err("No English text detected".to_string());
+        if !text.chars().any(|c| c.is_alphabetic()) {
+            return Err("No translatable text detected".to_string());
         }
 
-        let provider_tag = match provider {
-            TranslationProvider::Free => "free",
-            TranslationProvider::Deepl => "deepl",
+        let sl = if source_lang.trim().is_empty() {
+            "auto"
+        } else {
+            source_lang.trim()
         };
-        let cache_key = format!("{provider_tag}:{}", text.to_lowercase());
+        let tl = if target_lang.trim().is_empty() || target_lang.trim() == "auto" {
+            "ar"
+        } else {
+            target_lang.trim()
+        };
+
+        let cache_key = format!("{sl}>{tl}:{}", text.to_lowercase());
         if let Ok(mut cache) = self.cache.lock() {
             if let Some(cached) = cache.get(&cache_key) {
                 return Ok(cached.clone());
             }
         }
 
-        if provider == TranslationProvider::Deepl {
-            let ar = self.fetch_deepl(&text, deepl_api_key).await?;
-            self.store_cache(cache_key, &ar);
-            return Ok(ar);
-        }
+        let mut last_err = String::from("Translation failed");
 
-        let mut last_err = String::from("All translation providers failed");
-
-        // Provider 1: Google Translate (gtx)
-        if !self.is_cooled_down(|c| c.google_gtx_until) {
-            match self.fetch_google_gtx(&text).await {
-                Ok(ar) => {
-                    self.store_cache(cache_key, &ar);
-                    return Ok(ar);
+        // Primary: iamtraction/google-translate protocol (translate.google.com/translate_a/single)
+        if !self.is_cooled_down(|c| c.google_web_until) {
+            match self.fetch_google_translate(&text, sl, tl).await {
+                Ok(out) => {
+                    self.store_cache(cache_key, &out);
+                    return Ok(out);
                 }
                 Err((is_rate_limit, msg)) => {
                     if is_rate_limit {
-                        self.set_cooldown(|c| c.google_gtx_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN));
+                        self.set_cooldown(|c| {
+                            c.google_web_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN)
+                        });
                     }
                     last_err = msg;
                 }
             }
         }
 
-        // Provider 2: Google Translate (clients5)
+        // Secondary fallback: clients5.google.com
         if !self.is_cooled_down(|c| c.google_clients5_until) {
-            match self.fetch_google_clients5(&text).await {
-                Ok(ar) => {
-                    self.store_cache(cache_key, &ar);
-                    return Ok(ar);
+            match self.fetch_google_clients5(&text, sl, tl).await {
+                Ok(out) => {
+                    self.store_cache(cache_key, &out);
+                    return Ok(out);
                 }
                 Err((is_rate_limit, msg)) => {
                     if is_rate_limit {
-                        self.set_cooldown(|c| c.google_clients5_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN));
+                        self.set_cooldown(|c| {
+                            c.google_clients5_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN)
+                        });
                     }
                     last_err = msg;
                 }
             }
         }
 
-        // Provider 3: MyMemory free translation API (completely separate quota)
+        // Tertiary fallback: MyMemory (requires concrete source language; defaults to en if auto)
         if !self.is_cooled_down(|c| c.mymemory_until) {
-            match self.fetch_mymemory(&text).await {
-                Ok(ar) => {
-                    self.store_cache(cache_key, &ar);
-                    return Ok(ar);
+            let mm_sl = if sl == "auto" { "en" } else { sl };
+            match self.fetch_mymemory(&text, mm_sl, tl).await {
+                Ok(out) => {
+                    self.store_cache(cache_key, &out);
+                    return Ok(out);
                 }
                 Err((is_rate_limit, msg)) => {
                     if is_rate_limit {
-                        self.set_cooldown(|c| c.mymemory_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN));
+                        self.set_cooldown(|c| {
+                            c.mymemory_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN)
+                        });
                     }
                     last_err = msg;
                 }
@@ -151,40 +157,60 @@ impl TranslatorService {
         }
     }
 
-    async fn fetch_google_gtx(&self, text: &str) -> Result<String, (bool, String)> {
-        let encoded = urlencoding::encode(text);
-        let url = format!(
-            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q={encoded}"
+    /// Replicates `iamtraction/google-translate`'s exact query parameters and GET/POST strategy.
+    async fn fetch_google_translate(
+        &self,
+        text: &str,
+        sl: &str,
+        tl: &str,
+    ) -> Result<String, (bool, String)> {
+        let base_query = build_google_query(sl, tl);
+        let encoded_q = urlencoding::encode(text);
+        let full_url = format!(
+            "https://translate.google.com/translate_a/single?{base_query}&q={encoded_q}"
         );
 
-        let response = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| (false, format!("Network error: {e}")))?;
+        let response = if full_url.len() > 2048 {
+            let post_url = format!("https://translate.google.com/translate_a/single?{base_query}");
+            self.client
+                .post(&post_url)
+                .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+                .body(format!("q={encoded_q}"))
+                .send()
+                .await
+        } else {
+            self.client.get(&full_url).send().await
+        }
+        .map_err(|e| (false, format!("Network error: {e}")))?;
 
         let status = response.status();
         if status.as_u16() == 429 {
             return Err((true, "Rate limited by Google Translate (429)".to_string()));
         }
         if !status.is_success() {
-            return Err((false, format!("Translation service returned HTTP {status}")));
+            return Err((false, format!("Google Translate returned HTTP {status}")));
         }
 
         let body: Value = response
             .json()
             .await
-            .map_err(|e| (false, format!("Invalid translation response: {e}")))?;
+            .map_err(|e| (false, format!("Invalid Google Translate response: {e}")))?;
 
-        parse_google_gtx_response(&body)
-            .ok_or_else(|| (false, "Could not parse Arabic translation".to_string()))
+        parse_google_single_response(&body)
+            .ok_or_else(|| (false, "Could not parse translation".to_string()))
     }
 
-    async fn fetch_google_clients5(&self, text: &str) -> Result<String, (bool, String)> {
+    async fn fetch_google_clients5(
+        &self,
+        text: &str,
+        sl: &str,
+        tl: &str,
+    ) -> Result<String, (bool, String)> {
         let encoded = urlencoding::encode(text);
         let url = format!(
-            "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=ar&q={encoded}"
+            "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl={}&q={encoded}",
+            urlencoding::encode(sl),
+            urlencoding::encode(tl)
         );
 
         let response = self
@@ -211,9 +237,15 @@ impl TranslatorService {
             .ok_or_else(|| (false, "Could not parse secondary translation".to_string()))
     }
 
-    async fn fetch_mymemory(&self, text: &str) -> Result<String, (bool, String)> {
+    async fn fetch_mymemory(
+        &self,
+        text: &str,
+        sl: &str,
+        tl: &str,
+    ) -> Result<String, (bool, String)> {
         let encoded = urlencoding::encode(text);
-        let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair=en|ar");
+        let langpair = urlencoding::encode(&format!("{sl}|{tl}"));
+        let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair={langpair}");
 
         let response = self
             .client
@@ -238,84 +270,26 @@ impl TranslatorService {
         parse_mymemory_response(&body)
             .ok_or_else(|| (false, "MyMemory quota exceeded or empty result".to_string()))
     }
+}
 
-    async fn fetch_deepl(&self, text: &str, api_key: &str) -> Result<String, String> {
-        let key = api_key.trim();
-        if key.is_empty() {
-            return Err("DeepL API key is missing — add it in Settings".to_string());
-        }
-
-        let endpoint = deepl_endpoint_for_key(key);
-        let response = self
-            .client
-            .post(endpoint)
-            .header("Authorization", format!("DeepL-Auth-Key {key}"))
-            .json(&json!({
-                "text": [text],
-                "source_lang": "EN",
-                "target_lang": "AR"
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("DeepL network error: {e}"))?;
-
-        let status = response.status();
-        if status.as_u16() == 403 {
-            return Err("DeepL rejected the API key (HTTP 403)".to_string());
-        }
-        if status.as_u16() == 456 {
-            return Err("DeepL character quota exceeded (HTTP 456)".to_string());
-        }
-        if status.as_u16() == 429 {
-            return Err("DeepL rate limit reached (HTTP 429)".to_string());
-        }
-        if !status.is_success() {
-            return Err(format!("DeepL returned HTTP {status}"));
-        }
-
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|e| format!("Invalid DeepL response: {e}"))?;
-
-        parse_deepl_response(&body)
-            .ok_or_else(|| "Could not parse DeepL Arabic translation".to_string())
-    }
+fn build_google_query(sl: &str, tl: &str) -> String {
+    let sl_enc = urlencoding::encode(sl);
+    let tl_enc = urlencoding::encode(tl);
+    format!(
+        "client=gtx&sl={sl_enc}&tl={tl_enc}&hl={tl_enc}&dt=at&dt=bd&dt=ex&dt=ld&dt=md&dt=qca&dt=rw&dt=rm&dt=ss&dt=t&ie=UTF-8&oe=UTF-8&otf=1&ssel=0&tsel=0&kc=7"
+    )
 }
 
 pub fn normalize_input(raw: &str) -> String {
     let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > 1200 {
-        collapsed.chars().take(1200).collect()
+    if collapsed.chars().count() > 1500 {
+        collapsed.chars().take(1500).collect()
     } else {
         collapsed
     }
 }
 
-fn deepl_endpoint_for_key(api_key: &str) -> &'static str {
-    if api_key.trim().ends_with(":fx") {
-        "https://api-free.deepl.com/v2/translate"
-    } else {
-        "https://api.deepl.com/v2/translate"
-    }
-}
-
-fn parse_deepl_response(body: &Value) -> Option<String> {
-    let text = body
-        .get("translations")?
-        .as_array()?
-        .first()?
-        .get("text")?
-        .as_str()?
-        .trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_string())
-    }
-}
-
-fn parse_google_gtx_response(body: &Value) -> Option<String> {
+fn parse_google_single_response(body: &Value) -> Option<String> {
     let sentences = body.get(0)?.as_array()?;
     let mut out = String::new();
     for segment in sentences {
@@ -369,6 +343,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn builds_iamtraction_google_query() {
+        let q = build_google_query("en", "ar");
+        assert!(q.contains("client=gtx"));
+        assert!(q.contains("sl=en"));
+        assert!(q.contains("tl=ar"));
+        assert!(q.contains("hl=ar"));
+        assert!(q.contains("dt=t"));
+        assert!(q.contains("kc=7"));
+    }
+
+    #[test]
     fn parses_google_translate_segments() {
         let sample = serde_json::json!([
             [
@@ -379,7 +364,7 @@ mod tests {
             "en"
         ]);
         assert_eq!(
-            parse_google_gtx_response(&sample),
+            parse_google_single_response(&sample),
             Some("مرحباً بالعالم".to_string())
         );
     }
@@ -414,24 +399,5 @@ mod tests {
     #[test]
     fn normalizes_whitespace() {
         assert_eq!(normalize_input("  hello \n\t  world  "), "hello world");
-    }
-
-    #[test]
-    fn selects_deepl_endpoint_and_parses_response() {
-        assert_eq!(
-            deepl_endpoint_for_key("abc-123:fx"),
-            "https://api-free.deepl.com/v2/translate"
-        );
-        assert_eq!(
-            deepl_endpoint_for_key("abc-123-pro"),
-            "https://api.deepl.com/v2/translate"
-        );
-        let sample = serde_json::json!({
-            "translations": [{ "detected_source_language": "EN", "text": "مرحباً بالعالم" }]
-        });
-        assert_eq!(
-            parse_deepl_response(&sample),
-            Some("مرحباً بالعالم".to_string())
-        );
     }
 }

@@ -27,13 +27,6 @@ pub enum LookupGranularity {
     Both,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TranslationProvider {
-    Free,
-    Deepl,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnipHotkey {
@@ -41,6 +34,14 @@ pub enum SnipHotkey {
     CtrlShiftX,
     AltShiftT,
     AltS,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    System,
+    Light,
+    Dark,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,9 +53,10 @@ pub struct AppSettings {
     pub pause_delay_ms: u64,
     pub granularity: LookupGranularity,
     pub auto_dismiss_ms: u64,
-    pub translation_provider: TranslationProvider,
-    pub deepl_api_key: String,
+    pub source_lang: String,
+    pub target_lang: String,
     pub snip_hotkey: SnipHotkey,
+    pub theme: ThemeMode,
 }
 
 impl Default for AppSettings {
@@ -66,9 +68,10 @@ impl Default for AppSettings {
             pause_delay_ms: 450,
             granularity: LookupGranularity::Both,
             auto_dismiss_ms: 6000,
-            translation_provider: TranslationProvider::Free,
-            deepl_api_key: String::new(),
+            source_lang: "en".to_string(),
+            target_lang: "ar".to_string(),
             snip_hotkey: SnipHotkey::CtrlShiftT,
+            theme: ThemeMode::System,
         }
     }
 }
@@ -77,7 +80,14 @@ impl AppSettings {
     pub fn sanitized(mut self) -> Self {
         self.pause_delay_ms = self.pause_delay_ms.clamp(150, 3000);
         self.auto_dismiss_ms = self.auto_dismiss_ms.clamp(1500, 30000);
-        self.deepl_api_key = self.deepl_api_key.trim().to_string();
+        let src = self.source_lang.trim().to_lowercase();
+        self.source_lang = if src.is_empty() { "en".to_string() } else { src };
+        let dst = self.target_lang.trim().to_lowercase();
+        self.target_lang = if dst.is_empty() || dst == "auto" {
+            "ar".to_string()
+        } else {
+            dst
+        };
         self
     }
 
