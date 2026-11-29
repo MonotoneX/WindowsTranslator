@@ -30,7 +30,7 @@ pub struct CaptureResult {
     pub cursor_y: i32,
 }
 
-pub trait ScreenReader: Send {
+pub trait ScreenReader {
     /// Returns current cursor coordinates and whether the requested modifier key is held.
     fn cursor_state(&self, modifier: ModifierKey) -> Option<CursorState>;
 
@@ -52,6 +52,7 @@ pub fn create_screen_reader() -> Box<dyn ScreenReader> {
 }
 
 /// Helper to clean a single extracted word (strip leading/trailing punctuation).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn clean_word(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
@@ -64,6 +65,7 @@ pub fn clean_word(raw: &str) -> Option<String> {
 }
 
 /// Helper to clean an extracted line/sentence.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn clean_sentence(raw: &str) -> Option<String> {
     let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
@@ -71,5 +73,26 @@ pub fn clean_sentence(raw: &str) -> Option<String> {
         None
     } else {
         Some(trimmed.chars().take(360).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_punctuation_around_words() {
+        assert_eq!(clean_word("  \"resilient,\" "), Some("resilient".to_string()));
+        assert_eq!(clean_word("don't!"), Some("don't".to_string()));
+        assert_eq!(clean_word("12345"), None);
+    }
+
+    #[test]
+    fn cleans_and_collapses_sentences() {
+        assert_eq!(
+            clean_sentence("  Hello   world!\nHow are you?  "),
+            Some("Hello world! How are you?".to_string())
+        );
+        assert_eq!(clean_sentence("   ...  "), None);
     }
 }

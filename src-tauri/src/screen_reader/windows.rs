@@ -18,7 +18,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationValuePattern,
-    TextUnit_Line, TextUnit_Sentence, TextUnit_Word, UIA_ButtonControlTypeId,
+    TextUnit_Line, TextUnit_Word, UIA_ButtonControlTypeId,
     UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
     UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
     UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId, UIA_TreeItemControlTypeId,
@@ -87,21 +87,11 @@ impl WindowsScreenReader {
                 };
 
                 let sentence = unsafe {
-                    range
-                        .Clone()
-                        .ok()
-                        .and_then(|r| {
-                            r.ExpandToEnclosingUnit(TextUnit_Sentence).ok()?;
-                            let bstr = r.GetText(360).ok()?;
-                            clean_sentence(&bstr.to_string())
-                        })
-                        .or_else(|| {
-                            range.Clone().ok().and_then(|r| {
-                                r.ExpandToEnclosingUnit(TextUnit_Line).ok()?;
-                                let bstr = r.GetText(360).ok()?;
-                                clean_sentence(&bstr.to_string())
-                            })
-                        })
+                    range.Clone().ok().and_then(|r| {
+                        r.ExpandToEnclosingUnit(TextUnit_Line).ok()?;
+                        let bstr = r.GetText(360).ok()?;
+                        clean_sentence(&bstr.to_string())
+                    })
                 };
 
                 if word.is_some() || sentence.is_some() {
@@ -112,6 +102,7 @@ impl WindowsScreenReader {
 
         // 2. Fallback for native UI labels, buttons, links, inputs (avoid capturing large containers/images/videos)
         let control_type = unsafe { element.CurrentControlType().ok()? };
+        #[allow(non_upper_case_globals)]
         let is_text_like = matches!(
             control_type,
             UIA_TextControlTypeId
