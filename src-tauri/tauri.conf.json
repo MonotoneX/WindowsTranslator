@@ -103,7 +103,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY3OTRFRkEyRDcxNUM3OTUKUldTVnh4WFhvdStVWjBHa08rQ3F1TmVhN1REVEt5dnpJTDM2SXk4aEFpQ0hOQVZzYkhkQyswUHMK",
       "endpoints": [
-        "https://github.com/OWNER/WindowsTranslator/releases/latest/download/latest.json"
+        "https://github.com/MonotoneX/WindowsTranslator/releases/latest/download/latest.json"
       ]
     }
   }

@@ -6,7 +6,7 @@
 
 **Instant, focus-free screen translation anywhere on Windows: selectable text, images, videos, PDFs, and games.**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-1ac2ee?style=for-the-badge&logo=windows)](https://github.com/OWNER/WindowsTranslator/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-1ac2ee?style=for-the-badge&logo=windows)](https://github.com/MonotoneX/WindowsTranslator/releases)
 [![Built With](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%2B%20Rust-1ef0cf?style=for-the-badge&logo=tauri)](https://tauri.app)
 [![Touch Ready](https://img.shields.io/badge/Touchscreens-Touch%20%26%20Stylus%20Ready-f4438a?style=for-the-badge)](#touch--tablet-mode)
 
