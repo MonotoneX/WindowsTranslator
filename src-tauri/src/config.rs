@@ -42,7 +42,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            trigger_mode: TriggerMode::Both,
+            trigger_mode: TriggerMode::Modifier,
             modifier_key: ModifierKey::Alt,
             pause_delay_ms: 450,
             granularity: LookupGranularity::Both,

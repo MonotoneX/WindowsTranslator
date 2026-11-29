@@ -21,7 +21,7 @@ const statusMsg = document.getElementById("status-msg") as HTMLSpanElement;
 
 let currentSettings: AppSettings = {
   enabled: true,
-  trigger_mode: "both",
+  trigger_mode: "modifier",
   modifier_key: "alt",
   pause_delay_ms: 450,
   granularity: "both",
