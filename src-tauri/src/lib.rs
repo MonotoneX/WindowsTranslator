@@ -5,10 +5,10 @@ mod translator;
 
 use config::{AppSettings, LookupGranularity};
 use hover_loop::{
-    hide_snip_overlay, open_snip_overlay, select_targets, show_popup_near, spawn_hover_loop,
-    translate_and_emit, ErrorPayload, LoadingPayload,
+    flash_capture_highlight, hide_snip_overlay, open_snip_overlay, select_targets, show_popup_near,
+    spawn_hover_loop, translate_and_emit, ErrorPayload, LoadingPayload,
 };
-use screen_reader::{capture_region_ocr, CaptureSource};
+use screen_reader::{capture_region_ocr, CaptureBounds, CaptureSource};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -94,10 +94,23 @@ async fn complete_region_snip(
 
     let popup_x = x + width;
     let popup_y = y + height;
+    let source_lang_for_ocr = cfg.source_lang.clone();
 
-    let ocr_res = tokio::task::spawn_blocking(move || capture_region_ocr(x, y, width, height))
-        .await
-        .map_err(|e| format!("Region OCR task failed: {e}"))?;
+    let ocr_res =
+        tokio::task::spawn_blocking(move || capture_region_ocr(x, y, width, height, &source_lang_for_ocr))
+            .await
+            .map_err(|e| format!("Region OCR task failed: {e}"))?;
+
+    flash_capture_highlight(
+        &app,
+        CaptureBounds {
+            x,
+            y,
+            width,
+            height,
+        },
+        CaptureSource::Ocr,
+    );
 
     match ocr_res {
         Ok(text) => {
@@ -106,6 +119,8 @@ async fn complete_region_snip(
                 "translation-loading",
                 LoadingPayload {
                     source: CaptureSource::Ocr,
+                    source_lang: cfg.source_lang.clone(),
+                    target_lang: cfg.target_lang.clone(),
                     preview_text: text.clone(),
                 },
             );
@@ -117,9 +132,9 @@ async fn complete_region_snip(
                 Some(text),
                 CaptureSource::Ocr,
                 LookupGranularity::Sentence,
+                &cfg.source_lang,
+                &cfg.target_lang,
                 cfg.auto_dismiss_ms,
-                cfg.translation_provider,
-                &cfg.deepl_api_key,
             )
             .await;
             Ok(())
@@ -153,7 +168,7 @@ async fn test_translate_popup(
 
     let (want_word, want_sentence) = select_targets(word, sentence, cfg.granularity);
     if want_word.is_none() && want_sentence.is_none() {
-        return Err("Enter some English text to test".to_string());
+        return Err("Enter some text to test".to_string());
     }
 
     let preview_text = want_word
@@ -161,7 +176,6 @@ async fn test_translate_popup(
         .or_else(|| want_sentence.clone())
         .unwrap_or_default();
 
-    // Position near the settings window so the user immediately sees the floating RTL popup
     let (px, py) = app
         .get_webview_window("settings")
         .and_then(|w| w.outer_position().ok())
@@ -173,6 +187,8 @@ async fn test_translate_popup(
         "translation-loading",
         LoadingPayload {
             source: CaptureSource::Mock,
+            source_lang: cfg.source_lang.clone(),
+            target_lang: cfg.target_lang.clone(),
             preview_text,
         },
     );
@@ -184,9 +200,9 @@ async fn test_translate_popup(
         want_sentence,
         CaptureSource::Mock,
         cfg.granularity,
+        &cfg.source_lang,
+        &cfg.target_lang,
         cfg.auto_dismiss_ms,
-        cfg.translation_provider,
-        &cfg.deepl_api_key,
     )
     .await;
 
@@ -202,18 +218,32 @@ fn show_settings_window(app: &AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let snip_region = MenuItem::with_id(app, "snip_region", "Snip Region to Translate...", true, None::<&str>)?;
+    let snip_region = MenuItem::with_id(
+        app,
+        "snip_region",
+        "Snip Region to Translate...",
+        true,
+        None::<&str>,
+    )?;
     let open_settings = MenuItem::with_id(app, "open_settings", "Settings...", true, None::<&str>)?;
-    let toggle_enabled =
-        MenuItem::with_id(app, "toggle_enabled", "Pause / Resume Translation", true, None::<&str>)?;
+    let toggle_enabled = MenuItem::with_id(
+        app,
+        "toggle_enabled",
+        "Pause / Resume Translation",
+        true,
+        None::<&str>,
+    )?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit WindowsTranslator", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&snip_region, &open_settings, &toggle_enabled, &sep, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&snip_region, &open_settings, &toggle_enabled, &sep, &quit],
+    )?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("WindowsTranslator (EN → AR)")
+        .tooltip("WindowsTranslator")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "snip_region" => {
                 let state = app.state::<AppState>();
@@ -260,23 +290,45 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-fn configure_windows_popup_style(app: &AppHandle) {
-    if let Some(popup) = app.get_webview_window("popup") {
-        if let Ok(hwnd) = popup.hwnd() {
-            unsafe {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
-                    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                };
-                let h = HWND(hwnd.0);
-                let ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                let new_style = ex_style
-                    | (WS_EX_NOACTIVATE.0 as isize)
-                    | (WS_EX_TOOLWINDOW.0 as isize)
-                    | (WS_EX_TOPMOST.0 as isize);
-                SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+fn configure_overlay_windows(app: &AppHandle) {
+    if let Some(highlight) = app.get_webview_window("highlight") {
+        let _ = highlight.set_ignore_cursor_events(true);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        };
+
+        if let Some(popup) = app.get_webview_window("popup") {
+            if let Ok(hwnd) = popup.hwnd() {
+                unsafe {
+                    let h = HWND(hwnd.0);
+                    let ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                    let new_style = ex_style
+                        | (WS_EX_NOACTIVATE.0 as isize)
+                        | (WS_EX_TOOLWINDOW.0 as isize)
+                        | (WS_EX_TOPMOST.0 as isize);
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+                }
+            }
+        }
+
+        if let Some(highlight) = app.get_webview_window("highlight") {
+            if let Ok(hwnd) = highlight.hwnd() {
+                unsafe {
+                    let h = HWND(hwnd.0);
+                    let ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                    let new_style = ex_style
+                        | (WS_EX_NOACTIVATE.0 as isize)
+                        | (WS_EX_TRANSPARENT.0 as isize)
+                        | (WS_EX_TOOLWINDOW.0 as isize)
+                        | (WS_EX_TOPMOST.0 as isize);
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+                }
             }
         }
     }
@@ -304,22 +356,15 @@ pub fn run() {
                 popup_hovered: popup_hovered.clone(),
             });
 
-            #[cfg(target_os = "windows")]
-            configure_windows_popup_style(app.handle());
+            configure_overlay_windows(app.handle());
 
             let _ = setup_tray(app.handle());
 
-            spawn_hover_loop(
-                app.handle().clone(),
-                settings,
-                translator,
-                popup_hovered,
-            );
+            spawn_hover_loop(app.handle().clone(), settings, translator, popup_hovered);
 
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the Settings window hides it to the system tray instead of exiting the app
             if window.label() == "settings" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();

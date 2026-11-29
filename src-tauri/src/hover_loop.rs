@@ -1,8 +1,8 @@
-use crate::config::{AppSettings, LookupGranularity, TranslationProvider, TriggerMode};
-use crate::screen_reader::{create_screen_reader, virtual_screen_bounds, CaptureSource};
+use crate::config::{AppSettings, LookupGranularity, TriggerMode};
+use crate::screen_reader::{create_screen_reader, virtual_screen_bounds, CaptureBounds, CaptureSource};
 use crate::translator::TranslatorService;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +14,8 @@ const RETRIGGER_MOVE_PX: i32 = 14;
 const MODIFIER_SETTLE_MS: u64 = 110;
 const MIN_TRIGGER_INTERVAL_MS: u64 = 350;
 
+static HIGHLIGHT_GEN: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TranslationPayload {
     pub word_en: Option<String>,
@@ -22,12 +24,16 @@ pub struct TranslationPayload {
     pub sentence_ar: Option<String>,
     pub source: CaptureSource,
     pub granularity: LookupGranularity,
+    pub source_lang: String,
+    pub target_lang: String,
     pub auto_dismiss_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadingPayload {
     pub source: CaptureSource,
+    pub source_lang: String,
+    pub target_lang: String,
     pub preview_text: String,
 }
 
@@ -41,6 +47,11 @@ pub struct ErrorPayload {
 pub struct SnipStartPayload {
     pub origin_x: i32,
     pub origin_y: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct HighlightFlashPayload {
+    source: CaptureSource,
 }
 
 pub fn open_snip_overlay(app: &AppHandle, popup_hovered: &AtomicBool) {
@@ -73,6 +84,74 @@ fn is_snip_visible(app: &AppHandle) -> bool {
     app.get_webview_window("snip")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false)
+}
+
+pub fn flash_capture_highlight(app: &AppHandle, bounds: CaptureBounds, source: CaptureSource) {
+    let Some(win) = app.get_webview_window("highlight") else {
+        return;
+    };
+
+    let pad = 4;
+    let x = bounds.x - pad;
+    let y = bounds.y - pad;
+    let w = (bounds.width + pad * 2).max(16);
+    let h = (bounds.height + pad * 2).max(16);
+
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+                };
+                let _ = SetWindowPos(
+                    HWND(hwnd.0),
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = win.show();
+    }
+
+    let _ = app.emit("highlight-flash", HighlightFlashPayload { source });
+
+    let gen = HIGHLIGHT_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        if HIGHLIGHT_GEN.load(Ordering::Relaxed) == gen {
+            hide_highlight_window(&app_clone);
+        }
+    });
+}
+
+pub fn hide_highlight_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("highlight") {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                    let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
+                }
+            }
+        }
+        let _ = win.hide();
+    }
 }
 
 pub fn spawn_hover_loop(
@@ -198,19 +277,29 @@ pub fn spawn_hover_loop(
                 modifier_triggered_this_press = true;
             }
 
-            // Capture text under cursor (UI Automation first, then Windows OCR fallback)
-            let Some(capture) = reader.capture_at(cursor.x, cursor.y) else {
+            // Capture text: 1) Selected text, 2) UI Automation under cursor, 3) Windows OCR fallback
+            let Some(capture) = reader.capture_at(cursor.x, cursor.y, &cfg.source_lang) else {
                 continue;
+            };
+
+            let effective_granularity = if capture.source == CaptureSource::Selection {
+                LookupGranularity::Sentence
+            } else {
+                cfg.granularity
             };
 
             let (want_word, want_sentence) = select_targets(
                 capture.word.clone(),
                 capture.sentence.clone(),
-                cfg.granularity,
+                effective_granularity,
             );
 
             if want_word.is_none() && want_sentence.is_none() {
                 continue;
+            }
+
+            if let Some(bounds) = capture.bounds {
+                flash_capture_highlight(&app, bounds, capture.source);
             }
 
             let preview_text = want_word
@@ -220,19 +309,28 @@ pub fn spawn_hover_loop(
 
             let app_clone = app.clone();
             let translator_clone = translator.clone();
-            let granularity = cfg.granularity;
             let auto_dismiss_ms = cfg.auto_dismiss_ms;
-            let provider = cfg.translation_provider;
-            let deepl_api_key = cfg.deepl_api_key.clone();
+            let source_lang = cfg.source_lang.clone();
+            let target_lang = cfg.target_lang.clone();
             let source = capture.source;
-            let cx = capture.cursor_x;
-            let cy = capture.cursor_y;
 
-            show_popup_near(&app_clone, cx, cy);
+            // For selected text, anchor near the selection's bottom-right if available
+            let (popup_x, popup_y) = if source == CaptureSource::Selection {
+                capture
+                    .bounds
+                    .map(|b| (b.x + b.width, b.y + b.height))
+                    .unwrap_or((capture.cursor_x, capture.cursor_y))
+            } else {
+                (capture.cursor_x, capture.cursor_y)
+            };
+
+            show_popup_near(&app_clone, popup_x, popup_y);
             let _ = app_clone.emit(
                 "translation-loading",
                 LoadingPayload {
                     source,
+                    source_lang: source_lang.clone(),
+                    target_lang: target_lang.clone(),
                     preview_text,
                 },
             );
@@ -244,10 +342,10 @@ pub fn spawn_hover_loop(
                     want_word,
                     want_sentence,
                     source,
-                    granularity,
+                    effective_granularity,
+                    &source_lang,
+                    &target_lang,
                     auto_dismiss_ms,
-                    provider,
-                    &deepl_api_key,
                 )
                 .await;
             });
@@ -276,7 +374,6 @@ pub fn select_targets(
             }
         }
         LookupGranularity::Both => {
-            // Avoid translating the exact same string twice when a line is just a single word
             let same = match (&word, &sentence) {
                 (Some(w), Some(s)) => w.eq_ignore_ascii_case(s),
                 _ => false,
@@ -290,6 +387,7 @@ pub fn select_targets(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn translate_and_emit(
     app: &AppHandle,
     translator: &TranslatorService,
@@ -297,27 +395,19 @@ pub async fn translate_and_emit(
     sentence_en: Option<String>,
     source: CaptureSource,
     granularity: LookupGranularity,
+    source_lang: &str,
+    target_lang: &str,
     auto_dismiss_ms: u64,
-    provider: TranslationProvider,
-    deepl_api_key: &str,
 ) {
     let word_fut = async {
         match &word_en {
-            Some(w) => Some(
-                translator
-                    .translate_en_to_ar(w, provider, deepl_api_key)
-                    .await,
-            ),
+            Some(w) => Some(translator.translate(w, source_lang, target_lang).await),
             None => None,
         }
     };
     let sentence_fut = async {
         match &sentence_en {
-            Some(s) => Some(
-                translator
-                    .translate_en_to_ar(s, provider, deepl_api_key)
-                    .await,
-            ),
+            Some(s) => Some(translator.translate(s, source_lang, target_lang).await),
             None => None,
         }
     };
@@ -330,13 +420,13 @@ pub async fn translate_and_emit(
 
     if let Some(res) = word_res {
         match res {
-            Ok(ar) => word_ar = Some(ar),
+            Ok(out) => word_ar = Some(out),
             Err(e) => first_error = Some(e),
         }
     }
     if let Some(res) = sentence_res {
         match res {
-            Ok(ar) => sentence_ar = Some(ar),
+            Ok(out) => sentence_ar = Some(out),
             Err(e) => {
                 if first_error.is_none() {
                     first_error = Some(e);
@@ -365,6 +455,8 @@ pub async fn translate_and_emit(
             sentence_ar,
             source,
             granularity,
+            source_lang: source_lang.to_string(),
+            target_lang: target_lang.to_string(),
             auto_dismiss_ms,
         },
     );
@@ -381,7 +473,9 @@ pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
     if let Ok(Some(monitor)) = popup.current_monitor() {
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
-        let pop_size = popup.outer_size().unwrap_or(tauri::PhysicalSize::new(380, 180));
+        let pop_size = popup
+            .outer_size()
+            .unwrap_or(tauri::PhysicalSize::new(380, 180));
 
         let max_x = mon_pos.x + mon_size.width as i32 - pop_size.width as i32 - 12;
         let max_y = mon_pos.y + mon_size.height as i32 - pop_size.height as i32 - 12;
@@ -423,6 +517,7 @@ pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
 
 pub fn hide_popup_window(app: &AppHandle, popup_hovered: &AtomicBool) {
     popup_hovered.store(false, Ordering::Relaxed);
+    hide_highlight_window(app);
     if let Some(popup) = app.get_webview_window("popup") {
         #[cfg(target_os = "windows")]
         {
