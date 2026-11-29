@@ -14,6 +14,9 @@ export interface AppSettings {
   auto_dismiss_enabled: boolean;
   auto_dismiss_ms: number;
   show_capture_highlight: boolean;
+  show_touch_bubble: boolean;
+  auto_translate_selection: boolean;
+  launch_at_startup: boolean;
   source_lang: string;
   target_lang: string;
   snip_hotkey: SnipHotkey;

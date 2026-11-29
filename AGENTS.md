@@ -4,13 +4,15 @@
 WindowsTranslator is a Tauri v2 desktop application (Rust backend + TypeScript/Vite frontend) built for **Windows** (developed and cross-compiled from **Linux**) that translates text anywhere on screen (defaulting to English → Arabic, with configurable source and destination languages).
 
 ## Architecture
-- **Frontend (`src/`, `popup.html`, `settings.html`, `snip.html`, `highlight.html`)**:
+- **Frontend (`src/`, `popup.html`, `settings.html`, `snip.html`, `highlight.html`, `touch.html`)**:
   - `popup.html` / `src/popup.ts`: Borderless, transparent, always-on-top, focus-free translation popup with dynamic RTL/LTR direction, Light/Dark/System themes, Copy button, and a quick **Snip** button if auto-discovery missed the intended text.
-  - `settings.html` / `src/settings.ts`: Settings window (accessible from the system tray) to configure source/destination languages, trigger mode, modifier key, pause delay, region snip hotkey, theme (`system` default, `light`, `dark`), lookup granularity (`word`, `sentence`, `both`), auto-dismiss delay, and test translations.
-  - `snip.html` / `src/snip.ts`: Full-virtual-screen transparent rectangle selection overlay for region OCR.
+  - `settings.html` / `src/settings.ts`: Settings window (accessible from the system tray) to configure source/destination languages, trigger mode, modifier key, pause delay, region snip hotkey, Touch & Tablet options (Floating Touch Button, Auto-Translate on Text Selection), Start on System Startup, theme (`system` default, `light`, `dark`), lookup granularity (`word`, `sentence`, `both`), capture highlight toggle, popup timeout toggle/delay, and test translations.
+  - `snip.html` / `src/snip.ts`: Full-virtual-screen transparent rectangle selection overlay using Pointer Events (mouse, touch, and Surface Pen) with an on-screen Cancel button.
   - `highlight.html` / `src/highlight.ts`: Subtle, click-through (`WS_EX_TRANSPARENT` + `WS_EX_NOACTIVATE`) fading border that briefly shows which part of the screen was captured.
+  - `touch.html` / `src/touch.ts`: Draggable, focus-free floating quick-action bubble for touchscreen devices (tap to translate selected text or launch snip overlay; drag to reposition).
 - **Rust Backend (`src-tauri/src/`)**:
-  - `config.rs`: Persistent JSON settings (`TriggerMode`, `ModifierKey`, `LookupGranularity`, `SnipHotkey`, `ThemeMode`, `source_lang`, `target_lang`, `pause_delay_ms`, `auto_dismiss_ms`, `enabled`).
+  - `config.rs`: Persistent JSON settings (`TriggerMode`, `ModifierKey`, `LookupGranularity`, `SnipHotkey`, `ThemeMode`, `source_lang`, `target_lang`, `pause_delay_ms`, `auto_dismiss_enabled`, `auto_dismiss_ms`, `show_capture_highlight`, `show_touch_bubble`, `auto_translate_selection`, `launch_at_startup`, `enabled`).
+  - `autostart.rs`: Manages Windows per-user login startup via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`--minimized` so startup launches silently in the system tray).
   - `translator.rs`: Translation service (`TranslatorService`) with a 512-entry LRU cache using the `github.com/iamtraction/google-translate` Google Translate protocol (`translate.google.com/translate_a/single` with automatic GET/POST switching), plus 429 cooldown fallbacks (`clients5.google.com` → MyMemory).
   - `screen_reader/`:
     - `mod.rs`: `ScreenReader` trait, `CaptureResult`, `CaptureSource` (`Selection`, `UiAutomation`, `Ocr`, `Mock`), `CaptureBounds`, `CursorState`, `VirtualScreen`, region OCR helpers, and language-agnostic text cleanup helpers.

@@ -25,6 +25,10 @@ const pauseDelayValue = document.getElementById("pause-delay-value") as HTMLSpan
 const snipHotkeySelect = document.getElementById("snip-hotkey") as HTMLSelectElement;
 const snipNowBtn = document.getElementById("snip-now-btn") as HTMLButtonElement;
 
+const touchBubbleToggle = document.getElementById("touch-bubble-toggle") as HTMLInputElement;
+const autoSelectionToggle = document.getElementById("auto-selection-toggle") as HTMLInputElement;
+const startupToggle = document.getElementById("startup-toggle") as HTMLInputElement;
+
 const themeGroup = document.getElementById("theme-group") as HTMLDivElement;
 const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
 const highlightToggle = document.getElementById("highlight-toggle") as HTMLInputElement;
@@ -47,6 +51,9 @@ let currentSettings: AppSettings = {
   auto_dismiss_enabled: true,
   auto_dismiss_ms: 6000,
   show_capture_highlight: true,
+  show_touch_bubble: false,
+  auto_translate_selection: false,
+  launch_at_startup: true,
   source_lang: "en",
   target_lang: "ar",
   snip_hotkey: "ctrl_shift_t",
@@ -75,6 +82,9 @@ function renderSettings(settings: AppSettings) {
   pauseDelayValue.textContent = `${settings.pause_delay_ms} ms`;
 
   snipHotkeySelect.value = settings.snip_hotkey;
+  touchBubbleToggle.checked = settings.show_touch_bubble;
+  autoSelectionToggle.checked = settings.auto_translate_selection;
+  startupToggle.checked = settings.launch_at_startup;
   setSegmentedActive(themeGroup, settings.theme);
   setSegmentedActive(granularityGroup, settings.granularity);
 
@@ -151,6 +161,18 @@ snipHotkeySelect.addEventListener("change", () => {
 
 snipNowBtn.addEventListener("click", () => {
   void invoke("start_region_snip");
+});
+
+touchBubbleToggle.addEventListener("change", () => {
+  void saveSettings({ show_touch_bubble: touchBubbleToggle.checked });
+});
+
+autoSelectionToggle.addEventListener("change", () => {
+  void saveSettings({ auto_translate_selection: autoSelectionToggle.checked });
+});
+
+startupToggle.addEventListener("change", () => {
+  void saveSettings({ launch_at_startup: startupToggle.checked });
 });
 
 themeGroup.addEventListener("click", (e) => {
