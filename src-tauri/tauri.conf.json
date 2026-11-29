@@ -36,7 +36,7 @@
         "resizable": true,
         "minWidth": 460,
         "minHeight": 540,
-        "visible": true,
+        "visible": false,
         "center": true
       },
       {
