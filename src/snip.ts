@@ -7,17 +7,18 @@ interface SnipStartPayload {
 }
 
 const overlay = document.getElementById("overlay") as HTMLDivElement;
+const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
 const selection = document.getElementById("selection") as HTMLDivElement;
 const dimensions = document.getElementById("dimensions") as HTMLSpanElement;
 
 let originX = 0;
 let originY = 0;
-let dragging = false;
+let activePointerId: number | null = null;
 let startX = 0;
 let startY = 0;
 
 function resetSelection() {
-  dragging = false;
+  activePointerId = null;
   selection.classList.add("hidden");
 }
 
@@ -40,27 +41,48 @@ async function cancel() {
   await invoke("cancel_region_snip");
 }
 
-overlay.addEventListener("mousedown", (e) => {
+cancelBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void cancel();
+});
+
+cancelBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void cancel();
+});
+
+overlay.addEventListener("pointerdown", (e) => {
+  if ((e.target as HTMLElement).closest("#cancel-btn")) return;
+
   if (e.button === 2) {
     e.preventDefault();
     void cancel();
     return;
   }
-  if (e.button !== 0) return;
+  if (e.button !== 0 && e.pointerType === "mouse") return;
+  if (activePointerId !== null) return;
 
-  dragging = true;
+  activePointerId = e.pointerId;
+  try {
+    overlay.setPointerCapture(e.pointerId);
+  } catch {
+    // Ignore if pointer capture is unavailable
+  }
+
   startX = e.clientX;
   startY = e.clientY;
   updateBox(startX, startY);
 });
 
-window.addEventListener("mousemove", (e) => {
-  if (!dragging) return;
+overlay.addEventListener("pointermove", (e) => {
+  if (activePointerId !== e.pointerId) return;
   updateBox(e.clientX, e.clientY);
 });
 
-window.addEventListener("mouseup", async (e) => {
-  if (!dragging || e.button !== 0) return;
+overlay.addEventListener("pointerup", async (e) => {
+  if (activePointerId !== e.pointerId) return;
 
   const left = Math.min(startX, e.clientX);
   const top = Math.min(startY, e.clientY);
@@ -85,6 +107,12 @@ window.addEventListener("mouseup", async (e) => {
     width: physW,
     height: physH,
   });
+});
+
+overlay.addEventListener("pointercancel", (e) => {
+  if (activePointerId === e.pointerId) {
+    void cancel();
+  }
 });
 
 window.addEventListener("contextmenu", (e) => {
