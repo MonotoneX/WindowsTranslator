@@ -1,22 +1,23 @@
 # AGENTS.md — WindowsTranslator
 
 ## Overview
-WindowsTranslator is a Tauri v2 desktop application (Rust backend + TypeScript/Vite frontend) built for **Windows** (developed and cross-compiled from **Linux**) that translates English text anywhere on screen into Arabic.
+WindowsTranslator is a Tauri v2 desktop application (Rust backend + TypeScript/Vite frontend) built for **Windows** (developed and cross-compiled from **Linux**) that translates text anywhere on screen (defaulting to English → Arabic, with configurable source and destination languages).
 
 ## Architecture
-- **Frontend (`src/`, `popup.html`, `settings.html`, `snip.html`)**:
-  - `popup.html` / `src/popup.ts`: Borderless, transparent, always-on-top, focus-free RTL Arabic translation popup positioned near the cursor.
-  - `settings.html` / `src/settings.ts`: Settings window (accessible from the system tray) to configure trigger mode, modifier key, pause delay, region snip hotkey, translation provider (Free auto-fallback or DeepL API), lookup granularity (`word`, `sentence`, `both`), auto-dismiss delay, and test translations.
+- **Frontend (`src/`, `popup.html`, `settings.html`, `snip.html`, `highlight.html`)**:
+  - `popup.html` / `src/popup.ts`: Borderless, transparent, always-on-top, focus-free translation popup with dynamic RTL/LTR direction, Light/Dark/System themes, Copy button, and a quick **Snip** button if auto-discovery missed the intended text.
+  - `settings.html` / `src/settings.ts`: Settings window (accessible from the system tray) to configure source/destination languages, trigger mode, modifier key, pause delay, region snip hotkey, theme (`system` default, `light`, `dark`), lookup granularity (`word`, `sentence`, `both`), auto-dismiss delay, and test translations.
   - `snip.html` / `src/snip.ts`: Full-virtual-screen transparent rectangle selection overlay for region OCR.
+  - `highlight.html` / `src/highlight.ts`: Subtle, click-through (`WS_EX_TRANSPARENT` + `WS_EX_NOACTIVATE`) fading border that briefly shows which part of the screen was captured.
 - **Rust Backend (`src-tauri/src/`)**:
-  - `config.rs`: Persistent JSON settings (`TriggerMode`, `ModifierKey`, `LookupGranularity`, `TranslationProvider`, `SnipHotkey`, `deepl_api_key`, `pause_delay_ms`, `auto_dismiss_ms`, `enabled`).
-  - `translator.rs`: English → Arabic translation service with an in-memory LRU cache (`TranslatorService`). Supports a 3-provider free fallback (`translate.googleapis.com` → `clients5.google.com` → MyMemory) with 429 cooldowns, plus **DeepL API** (auto-detecting Free `:fx` vs Pro endpoints).
+  - `config.rs`: Persistent JSON settings (`TriggerMode`, `ModifierKey`, `LookupGranularity`, `SnipHotkey`, `ThemeMode`, `source_lang`, `target_lang`, `pause_delay_ms`, `auto_dismiss_ms`, `enabled`).
+  - `translator.rs`: Translation service (`TranslatorService`) with a 512-entry LRU cache using the `github.com/iamtraction/google-translate` Google Translate protocol (`translate.google.com/translate_a/single` with automatic GET/POST switching), plus 429 cooldown fallbacks (`clients5.google.com` → MyMemory).
   - `screen_reader/`:
-    - `mod.rs`: `ScreenReader` trait, `CaptureResult`, `CaptureSource`, `CursorState`, `VirtualScreen`, region OCR helpers, and text cleanup helpers.
-    - `windows.rs` (`#[cfg(target_os = "windows")]`): Native Windows implementation. Reads selectable text first via Windows UI Automation (`IUIAutomation::ElementFromPoint` + `TextPattern` / `ValuePattern` / `Name`), falls back to built-in Windows OCR (`Windows.Media.Ocr`) on a DPI-aware GDI screen capture around the cursor, and supports full-rectangle region OCR (`capture_region_ocr`).
+    - `mod.rs`: `ScreenReader` trait, `CaptureResult`, `CaptureSource` (`Selection`, `UiAutomation`, `Ocr`, `Mock`), `CaptureBounds`, `CursorState`, `VirtualScreen`, region OCR helpers, and language-agnostic text cleanup helpers.
+    - `windows.rs` (`#[cfg(target_os = "windows")]`): Native Windows implementation. Prioritizes currently **selected text** (`TextPattern::GetSelection`), then selectable text under the cursor via Windows UI Automation (`IUIAutomation::ElementFromPoint` + `TextPattern` / `ValuePattern` / `Name`), then built-in Windows OCR (`Windows.Media.Ocr`) on a DPI-aware GDI screen capture, and supports full-rectangle region OCR (`capture_region_ocr`). Returns `CaptureBounds` for subtle capture highlighting.
     - `linux.rs` (`#[cfg(not(target_os = "windows"))]`) : Lightweight Linux dev stub so `cargo test`, `cargo check`, and `npm run tauri:dev` work smoothly on Linux.
-  - `hover_loop.rs`: Background polling loop implementing **hold-modifier** (default), **auto-hover pause**, global **region snip hotkey**, outside-click / `Esc` popup dismissal, debouncing, popup positioning, and event emission.
-  - `lib.rs` / `main.rs`: Tauri v2 setup, system tray menu (including `Snip Region...`), non-focus-stealing popup handling, and IPC commands.
+  - `hover_loop.rs`: Background polling loop implementing **hold-modifier** (default), **auto-hover pause**, global **region snip hotkey**, outside-click / `Esc` popup dismissal, capture highlight flashing, debouncing, popup positioning, and event emission.
+  - `lib.rs` / `main.rs`: Tauri v2 setup, system tray menu (including `Snip Region to Translate...`), non-focus-stealing overlay window configuration, and IPC commands.
 
 ## Common Commands
 - Install JS deps: `npm install`
@@ -30,5 +31,5 @@ WindowsTranslator is a Tauri v2 desktop application (Rust backend + TypeScript/V
 - Keep commits small, focused, and atomic.
 - Never require `sudo` inside scripts; document any optional OS dependencies for the user to install.
 - Keep all Windows-specific Win32/WinRT code gated behind `#[cfg(target_os = "windows")]` so both `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` stay green.
-- Ensure the `popup` window never steals focus on Windows (`WS_EX_NOACTIVATE` + `SWP_NOACTIVATE`).
-- Arabic output must always render with `dir="rtl"` and clean Arabic-capable fonts.
+- Ensure the `popup` window never steals focus (`WS_EX_NOACTIVATE` + `SWP_NOACTIVATE`) and `highlight` is click-through (`WS_EX_TRANSPARENT`).
+- Set `dir="rtl"` dynamically for RTL languages (such as Arabic) and `dir="ltr"` for LTR languages.
