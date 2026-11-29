@@ -244,7 +244,8 @@ impl TranslatorService {
         tl: &str,
     ) -> Result<String, (bool, String)> {
         let encoded = urlencoding::encode(text);
-        let langpair = urlencoding::encode(&format!("{sl}|{tl}"));
+        let pair = format!("{sl}|{tl}");
+        let langpair = urlencoding::encode(&pair);
         let url = format!("https://api.mymemory.translated.net/get?q={encoded}&langpair={langpair}");
 
         let response = self
