@@ -17,22 +17,22 @@ body {
   position: fixed;
   inset: 2px;
   border-radius: 6px;
-  border: 2px solid rgba(96, 165, 250, 0.88);
-  background: rgba(96, 165, 250, 0.1);
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.35);
+  border: 2px solid rgba(30, 240, 207, 0.9);
+  background: rgba(30, 240, 207, 0.1);
+  box-shadow: 0 0 10px rgba(30, 240, 207, 0.35);
   opacity: 0;
 }
 
 .frame.is-ocr {
-  border-color: rgba(245, 158, 11, 0.88);
-  background: rgba(245, 158, 11, 0.1);
-  box-shadow: 0 0 10px rgba(245, 158, 11, 0.35);
+  border-color: rgba(255, 84, 132, 0.9);
+  background: rgba(255, 84, 132, 0.1);
+  box-shadow: 0 0 10px rgba(255, 84, 132, 0.35);
 }
 
 .frame.is-selection {
-  border-color: rgba(52, 211, 153, 0.88);
-  background: rgba(52, 211, 153, 0.1);
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.35);
+  border-color: rgba(26, 194, 238, 0.92);
+  background: rgba(26, 194, 238, 0.11);
+  box-shadow: 0 0 10px rgba(26, 194, 238, 0.38);
 }
 
 .frame.flash {

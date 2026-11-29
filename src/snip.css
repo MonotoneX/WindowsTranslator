@@ -19,7 +19,7 @@ body {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 15, 25, 0.34);
+  background: rgba(19, 10, 44, 0.38);
   cursor: crosshair;
   touch-action: none;
 }
@@ -32,19 +32,19 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: rgba(15, 20, 30, 0.94);
-  color: #f1f5f9;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(26, 14, 61, 0.95);
+  color: #f5f3ff;
+  border: 1px solid rgba(30, 240, 207, 0.35);
   border-radius: 999px;
   padding: 8px 12px 8px 18px;
   font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 8px 24px rgba(10, 4, 28, 0.5);
   z-index: 10;
 }
 
 .cancel-btn {
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(244, 67, 138, 0.45);
+  background: rgba(244, 67, 138, 0.2);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 600;
@@ -55,14 +55,14 @@ body {
 }
 
 .cancel-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(244, 67, 138, 0.35);
 }
 
 .selection {
   position: fixed;
-  border: 2px solid #60a5fa;
-  background: rgba(96, 165, 250, 0.14);
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.7), 0 0 24px rgba(59, 130, 246, 0.25);
+  border: 2px solid #1ef0cf;
+  background: rgba(30, 240, 207, 0.14);
+  box-shadow: 0 0 0 1px rgba(19, 10, 44, 0.7), 0 0 24px rgba(30, 240, 207, 0.28);
   pointer-events: none;
 }
 
@@ -70,8 +70,8 @@ body {
   position: absolute;
   right: 0;
   bottom: -24px;
-  background: rgba(15, 20, 30, 0.92);
-  color: #bfdbfe;
+  background: rgba(26, 14, 61, 0.94);
+  color: #3cf4da;
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;

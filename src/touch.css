@@ -1,27 +1,24 @@
 :root,
 :root[data-theme="dark"] {
-  --bubble-bg: rgba(37, 99, 235, 0.92);
-  --bubble-bg-active: rgba(29, 78, 216, 0.98);
-  --bubble-border: rgba(147, 197, 253, 0.45);
-  --bubble-fg: #ffffff;
-  --bubble-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --bubble-bg: linear-gradient(135deg, #1ef0cf 0%, #1ac2ee 48%, #f4438a 100%);
+  --bubble-border: rgba(255, 255, 255, 0.45);
+  --bubble-fg: #140a2e;
+  --bubble-shadow: 0 8px 22px rgba(15, 7, 38, 0.55);
 }
 
 :root[data-theme="light"] {
-  --bubble-bg: rgba(37, 99, 235, 0.94);
-  --bubble-bg-active: rgba(29, 78, 216, 1);
-  --bubble-border: rgba(255, 255, 255, 0.7);
+  --bubble-bg: linear-gradient(135deg, #16d6be 0%, #16b2e6 48%, #eb3582 100%);
+  --bubble-border: rgba(255, 255, 255, 0.85);
   --bubble-fg: #ffffff;
-  --bubble-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+  --bubble-shadow: 0 6px 18px rgba(28, 16, 66, 0.28);
 }
 
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
-    --bubble-bg: rgba(37, 99, 235, 0.94);
-    --bubble-bg-active: rgba(29, 78, 216, 1);
-    --bubble-border: rgba(255, 255, 255, 0.7);
+    --bubble-bg: linear-gradient(135deg, #16d6be 0%, #16b2e6 48%, #eb3582 100%);
+    --bubble-border: rgba(255, 255, 255, 0.85);
     --bubble-fg: #ffffff;
-    --bubble-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+    --bubble-shadow: 0 6px 18px rgba(28, 16, 66, 0.28);
   }
 }
 
@@ -57,18 +54,18 @@ body {
   align-items: center;
   justify-content: center;
   cursor: grab;
-  opacity: 0.88;
+  opacity: 0.92;
   touch-action: none;
-  transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+  transition: transform 0.12s ease, opacity 0.15s ease, filter 0.15s ease;
 }
 
 .bubble:hover {
   opacity: 1;
+  filter: brightness(1.06);
 }
 
 .bubble.dragging {
   cursor: grabbing;
   opacity: 1;
   transform: scale(1.06);
-  background: var(--bubble-bg-active);
 }
