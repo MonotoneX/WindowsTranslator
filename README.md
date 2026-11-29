@@ -4,11 +4,11 @@
 
 # WindowsTranslator
 
-**Instant, focus-free screen translation anywhere on Windows — selectable text, images, videos, PDFs, and games.**
+**Instant, focus-free screen translation anywhere on Windows: selectable text, images, videos, PDFs, and games.**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-1ac2ee?style=for-the-badge&logo=windows)](https://github.com/OWNER/WindowsTranslator/releases)
 [![Built With](https://img.shields.io/badge/Built%20With-Tauri%20v2%20%2B%20Rust-1ef0cf?style=for-the-badge&logo=tauri)](https://tauri.app)
-[![Touch Ready](https://img.shields.io/badge/Surface%20Pro-Touch%20%26%20Pen%20Ready-f4438a?style=for-the-badge)](#touch--tablet-mode-surface-pro)
+[![Touch Ready](https://img.shields.io/badge/Touchscreens-Touch%20%26%20Stylus%20Ready-f4438a?style=for-the-badge)](#touch--tablet-mode)
 
 </div>
 
@@ -33,9 +33,9 @@
 </p>
 
 1. **Selected Text First:** If you have text highlighted in any app, triggering WindowsTranslator translates the **entire selection** regardless of mouse position.
-2. **Direct UI Automation:** Otherwise, it reads selectable text directly under the cursor via Windows UI Automation (`IUIAutomation`) — zero OCR latency and never touches your clipboard.
+2. **Direct UI Automation:** Otherwise, it reads selectable text directly under the cursor via Windows UI Automation (`IUIAutomation`), with zero OCR latency and without touching your clipboard.
 3. **Built-in Windows OCR Fallback:** Hovering over images, videos, canvas elements, or games automatically falls back to offline `Windows.Media.Ocr` around the cursor.
-4. **Rectangle Region Snip:** Press **`Ctrl+Shift+T`** (configurable) or click **`Snip`** directly inside the popup to drag a rectangle over any region on screen and OCR + translate it all at once.
+4. **Tap or Drag Snip Overlay:** Press **`Ctrl+Shift+T`** (configurable), click **`Snip`** inside the popup, or tap the floating touch button to either **tap a specific spot** to auto-detect text or **drag a rectangle** to OCR and translate a region.
 
 ---
 
@@ -49,17 +49,17 @@
 | **Word & Sentence Modes** | Translate just the hovered word, the full line/sentence, or **Both** simultaneously |
 | **Capture Highlight Overlay** | Subtle, click-through fading border briefly shows what was captured (toggleable in Settings) |
 | **Focus-Free Floating Popup** | Never steals focus (`WS_EX_NOACTIVATE`), supports **System / Light / Dark** themes, optional timeout disable, Copy & quick **Snip** buttons |
-| **Touch & Surface Pro Mode** | Draggable floating touch button, auto-translate on text selection, and Pointer-Event snipping for Finger & Surface Pen |
+| **Touch & Tablet Mode** | Draggable floating touch button (customizable size & opacity), auto-translate on text selection, tap-to-auto-detect, and Pointer-Event snipping for touch & stylus |
 | **System Startup & Auto-Updates** | Starts silently in the tray on Windows login (toggleable) and uses the official **Tauri v2 Updater** |
 
 ---
 
-## Touch & Tablet Mode (Surface Pro)
+## Touch & Tablet Mode
 
-Enable either or both options under **Settings → Touch & Tablet Mode**:
-- **Floating Touch Button:** Docks a draggable, focus-free circular button on screen. **Tap** to translate highlighted text (or launch the snip overlay if nothing is selected); **drag** to move it anywhere.
-- **Auto-Translate on Text Selection:** Automatically pops up the translation after you highlight text with Windows' touch selection handles — no keyboard or hotkey required.
-- **Finger & Surface Pen Snipping:** The rectangle snip overlay uses Pointer Events with an on-screen **Cancel** button.
+Enable either or both options under **Settings → Touch & Tablet Mode** on any Windows touchscreen device:
+- **Floating Touch Button:** Docks a draggable, focus-free circular button on screen with customizable size and opacity. **Tap** to translate highlighted text without disturbing window focus, or open the overlay to tap any word to auto-detect or drag a rectangle to snip; **drag** to move it anywhere.
+- **Auto-Translate on Text Selection:** Automatically pops up the translation after you highlight text with Windows touch selection handles, with no keyboard or hotkey required.
+- **Touch & Stylus Snipping:** The overlay uses Pointer Events with an on-screen **Cancel** button.
 
 ---
 
@@ -77,7 +77,7 @@ This repository includes [`.github/workflows/release.yml`](.github/workflows/rel
 
 To enable signed auto-updates for your fork/repository:
 
-1. **Generate a Tauri signing keypair** (keep the private key secret — never commit it):
+1. **Generate a Tauri signing keypair** (keep the private key secret and never commit it):
    ```bash
    npx tauri signer generate -w ~/.tauri/windowstranslator.key
    ```

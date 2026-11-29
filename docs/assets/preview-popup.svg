@@ -28,8 +28,8 @@
   <circle cx="800" cy="290" r="160" fill="#f4438a" opacity="0.1"/>
 
   <!-- Section labels -->
-  <text x="52" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">DARK THEME — HOVER &amp; CAPTURE HIGHLIGHT</text>
-  <text x="492" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">LIGHT THEME — SELECTION &amp; TOUCH BUBBLE</text>
+  <text x="52" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">DARK THEME: HOVER &amp; CAPTURE HIGHLIGHT</text>
+  <text x="492" y="42" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="1.2">LIGHT THEME: SELECTION &amp; TOUCH BUBBLE</text>
 
   <!-- Left: Simulated highlighted text -->
   <rect x="52" y="60" width="128" height="30" rx="7" fill="rgba(30,240,207,0.12)" stroke="#1ef0cf" stroke-width="2"/>
@@ -80,7 +80,7 @@
     <text x="848" y="142" text-anchor="end" fill="#1c1042" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="18" font-weight="700">ترجمة فورية لأي نص على شاشتك</text>
     <text x="848" y="168" text-anchor="end" fill="#2e1d63" font-family="Segoe UI, Tahoma, Arial, sans-serif" font-size="15">سواء كان نصاً محدداً أو صورة أو فيديو.</text>
     <line x1="508" y1="186" x2="852" y2="186" stroke="rgba(46,22,107,0.12)" stroke-width="1"/>
-    <text x="508" y="210" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">Instant translation for any text on your screen —</text>
+    <text x="508" y="210" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">Instant translation for any text on your screen:</text>
     <text x="508" y="226" fill="#65598a" font-family="Segoe UI, system-ui, sans-serif" font-size="11.5">selectable text, images, or videos.</text>
   </g>
 
@@ -89,7 +89,7 @@
     <rect x="492" y="260" width="376" height="54" rx="12" fill="rgba(29,17,66,0.9)" stroke="rgba(244,67,138,0.32)" stroke-width="1.2"/>
     <circle cx="526" cy="287" r="20" fill="url(#brandGrad)" stroke="rgba(255,255,255,0.65)" stroke-width="1.5"/>
     <text x="526" y="292" text-anchor="middle" fill="#140a2e" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="800">A文</text>
-    <text x="560" y="283" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="700">Floating Touch Button (Surface Pro)</text>
-    <text x="560" y="301" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="11">Tap to translate selection or snip with Finger / Pen • Drag to move</text>
+    <text x="560" y="283" fill="#f5f3ff" font-family="Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="700">Floating Touch Button (Touchscreens)</text>
+    <text x="560" y="301" fill="#b3a7d6" font-family="Segoe UI, system-ui, sans-serif" font-size="11">Tap for selection, tap a spot, or drag to snip • Adjustable size &amp; opacity</text>
   </g>
 </svg>
