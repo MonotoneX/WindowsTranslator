@@ -1,5 +1,8 @@
-use super::{clean_sentence, clean_word, CaptureResult, CaptureSource, CursorState, ScreenReader};
-use crate::config::ModifierKey;
+use super::{
+    clean_sentence, clean_word, CaptureResult, CaptureSource, CursorState, ScreenReader,
+    VirtualScreen,
+};
+use crate::config::{ModifierKey, SnipHotkey};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
@@ -26,7 +29,7 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN,
-    VK_SHIFT,
+    VK_S, VK_SHIFT, VK_T, VK_X,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -253,7 +256,7 @@ impl WindowsScreenReader {
 }
 
 impl ScreenReader for WindowsScreenReader {
-    fn cursor_state(&self, modifier: ModifierKey) -> Option<CursorState> {
+    fn cursor_state(&self, modifier: ModifierKey, snip_hotkey: SnipHotkey) -> Option<CursorState> {
         let mut pt = POINT::default();
         unsafe {
             GetCursorPos(&mut pt).ok()?;
@@ -265,6 +268,7 @@ impl ScreenReader for WindowsScreenReader {
         };
         let escape_pressed =
             unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+        let snip_hotkey_pressed = is_snip_hotkey_pressed(snip_hotkey);
 
         Some(CursorState {
             x: pt.x,
@@ -272,6 +276,7 @@ impl ScreenReader for WindowsScreenReader {
             modifier_pressed,
             mouse_button_down,
             escape_pressed,
+            snip_hotkey_pressed,
         })
     }
 
@@ -302,18 +307,102 @@ impl ScreenReader for WindowsScreenReader {
     }
 }
 
+fn is_key_down(vk: i32) -> bool {
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
 fn is_modifier_pressed(modifier: ModifierKey) -> bool {
+    match modifier {
+        ModifierKey::Alt => is_key_down(VK_MENU.0 as i32),
+        ModifierKey::Ctrl => is_key_down(VK_CONTROL.0 as i32),
+        ModifierKey::Shift => is_key_down(VK_SHIFT.0 as i32),
+        ModifierKey::Win => is_key_down(VK_LWIN.0 as i32) || is_key_down(VK_RWIN.0 as i32),
+    }
+}
+
+fn is_snip_hotkey_pressed(hotkey: SnipHotkey) -> bool {
+    match hotkey {
+        SnipHotkey::CtrlShiftT => {
+            is_key_down(VK_CONTROL.0 as i32)
+                && is_key_down(VK_SHIFT.0 as i32)
+                && is_key_down(VK_T.0 as i32)
+        }
+        SnipHotkey::CtrlShiftX => {
+            is_key_down(VK_CONTROL.0 as i32)
+                && is_key_down(VK_SHIFT.0 as i32)
+                && is_key_down(VK_X.0 as i32)
+        }
+        SnipHotkey::AltShiftT => {
+            is_key_down(VK_MENU.0 as i32)
+                && is_key_down(VK_SHIFT.0 as i32)
+                && is_key_down(VK_T.0 as i32)
+        }
+        SnipHotkey::AltS => is_key_down(VK_MENU.0 as i32) && is_key_down(VK_S.0 as i32),
+    }
+}
+
+pub fn virtual_screen_bounds() -> VirtualScreen {
     unsafe {
-        match modifier {
-            ModifierKey::Alt => (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0,
-            ModifierKey::Ctrl => (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0,
-            ModifierKey::Shift => (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0,
-            ModifierKey::Win => {
-                ((GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0)
-                    || ((GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0)
+        VirtualScreen {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            width: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+            height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+        }
+    }
+}
+
+pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<String, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+
+    let bounds = virtual_screen_bounds();
+    let left = x.clamp(bounds.x, bounds.x + bounds.width - 1);
+    let top = y.clamp(bounds.y, bounds.y + bounds.height - 1);
+    let right = (x + width).clamp(left + 1, bounds.x + bounds.width);
+    let bottom = (y + height).clamp(top + 1, bounds.y + bounds.height);
+    let w = right - left;
+    let h = bottom - top;
+
+    if w < 10 || h < 10 {
+        return Err("Selected region is too small".to_string());
+    }
+
+    let engine = create_ocr_engine()
+        .ok_or_else(|| "Windows OCR engine unavailable (install English language pack)".to_string())?;
+    let pixels = capture_screen_bgra(left, top, w, h)
+        .ok_or_else(|| "Failed to capture selected screen region".to_string())?;
+    let bitmap = bgra_to_software_bitmap(&pixels, w, h)
+        .ok_or_else(|| "Failed to prepare image for Windows OCR".to_string())?;
+
+    let result = engine
+        .RecognizeAsync(&bitmap)
+        .map_err(|e| format!("Windows OCR failed to start: {e}"))?
+        .get()
+        .map_err(|e| format!("Windows OCR failed: {e}"))?;
+
+    let lines = result
+        .Lines()
+        .map_err(|e| format!("Failed to read OCR lines: {e}"))?;
+
+    let mut collected = Vec::new();
+    for line in lines {
+        if let Ok(t) = line.Text() {
+            let trimmed = t.to_string().trim().to_string();
+            if !trimmed.is_empty() {
+                collected.push(trimmed);
             }
         }
     }
+
+    let joined = collected.join(" ");
+    let cleaned = joined.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_alphabetic()) {
+        return Err("No English text found in selected region".to_string());
+    }
+
+    Ok(cleaned.chars().take(1200).collect())
 }
 
 fn create_ocr_engine() -> Option<OcrEngine> {

@@ -1,4 +1,4 @@
-use crate::config::ModifierKey;
+use crate::config::{ModifierKey, SnipHotkey};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "windows")]
@@ -21,6 +21,15 @@ pub struct CursorState {
     pub modifier_pressed: bool,
     pub mouse_button_down: bool,
     pub escape_pressed: bool,
+    pub snip_hotkey_pressed: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct VirtualScreen {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -33,8 +42,8 @@ pub struct CaptureResult {
 }
 
 pub trait ScreenReader {
-    /// Returns current cursor coordinates and whether the requested modifier key is held.
-    fn cursor_state(&self, modifier: ModifierKey) -> Option<CursorState>;
+    /// Returns current cursor coordinates and key/button states.
+    fn cursor_state(&self, modifier: ModifierKey, snip_hotkey: SnipHotkey) -> Option<CursorState>;
 
     /// Reads text at the given screen coordinates:
     /// 1) Direct selectable text via UI Automation (fast, exact)
@@ -50,6 +59,28 @@ pub fn create_screen_reader() -> Box<dyn ScreenReader> {
     #[cfg(not(target_os = "windows"))]
     {
         Box::new(linux::LinuxDevScreenReader::new())
+    }
+}
+
+pub fn virtual_screen_bounds() -> VirtualScreen {
+    #[cfg(target_os = "windows")]
+    {
+        windows::virtual_screen_bounds()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        linux::virtual_screen_bounds()
+    }
+}
+
+pub fn capture_region_ocr(x: i32, y: i32, width: i32, height: i32) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::capture_region_ocr(x, y, width, height)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        linux::capture_region_ocr(x, y, width, height)
     }
 }
 
