@@ -8,6 +8,7 @@ import {
   type SnipHotkey,
   type ThemeMode,
   type TriggerMode,
+  type UpdateInfo,
 } from "./types";
 
 const enabledToggle = document.getElementById("enabled-toggle") as HTMLInputElement;
@@ -28,6 +29,14 @@ const snipNowBtn = document.getElementById("snip-now-btn") as HTMLButtonElement;
 const touchBubbleToggle = document.getElementById("touch-bubble-toggle") as HTMLInputElement;
 const autoSelectionToggle = document.getElementById("auto-selection-toggle") as HTMLInputElement;
 const startupToggle = document.getElementById("startup-toggle") as HTMLInputElement;
+
+const appVersionBadge = document.getElementById("app-version") as HTMLSpanElement;
+const updatesStartupToggle = document.getElementById("updates-startup-toggle") as HTMLInputElement;
+const checkUpdatesBtn = document.getElementById("check-updates-btn") as HTMLButtonElement;
+const updateStatus = document.getElementById("update-status") as HTMLSpanElement;
+const updateBanner = document.getElementById("update-banner") as HTMLDivElement;
+const updateBannerText = document.getElementById("update-banner-text") as HTMLSpanElement;
+const installUpdateBtn = document.getElementById("install-update-btn") as HTMLButtonElement;
 
 const themeGroup = document.getElementById("theme-group") as HTMLDivElement;
 const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
@@ -54,6 +63,7 @@ let currentSettings: AppSettings = {
   show_touch_bubble: false,
   auto_translate_selection: false,
   launch_at_startup: true,
+  check_updates_on_startup: true,
   source_lang: "en",
   target_lang: "ar",
   snip_hotkey: "ctrl_shift_t",
@@ -85,6 +95,7 @@ function renderSettings(settings: AppSettings) {
   touchBubbleToggle.checked = settings.show_touch_bubble;
   autoSelectionToggle.checked = settings.auto_translate_selection;
   startupToggle.checked = settings.launch_at_startup;
+  updatesStartupToggle.checked = settings.check_updates_on_startup;
   setSegmentedActive(themeGroup, settings.theme);
   setSegmentedActive(granularityGroup, settings.granularity);
 
@@ -175,6 +186,48 @@ startupToggle.addEventListener("change", () => {
   void saveSettings({ launch_at_startup: startupToggle.checked });
 });
 
+updatesStartupToggle.addEventListener("change", () => {
+  void saveSettings({ check_updates_on_startup: updatesStartupToggle.checked });
+});
+
+function showUpdateAvailable(info: UpdateInfo) {
+  if (!info.available || !info.version) return;
+  updateBannerText.textContent = `Version v${info.version} is available!`;
+  updateBanner.classList.remove("hidden");
+  updateStatus.textContent = `Update ready (v${info.version})`;
+}
+
+checkUpdatesBtn.addEventListener("click", async () => {
+  checkUpdatesBtn.disabled = true;
+  updateStatus.textContent = "Checking for updates...";
+  try {
+    const info = await invoke<UpdateInfo>("check_for_updates");
+    if (info.available && info.version) {
+      showUpdateAvailable(info);
+    } else {
+      updateBanner.classList.add("hidden");
+      updateStatus.textContent = `You're up to date (v${info.current_version})`;
+    }
+  } catch (err) {
+    updateStatus.textContent = String(err);
+  } finally {
+    checkUpdatesBtn.disabled = false;
+  }
+});
+
+installUpdateBtn.addEventListener("click", async () => {
+  installUpdateBtn.disabled = true;
+  installUpdateBtn.textContent = "Downloading...";
+  updateStatus.textContent = "Downloading and installing update...";
+  try {
+    await invoke("install_update");
+  } catch (err) {
+    updateStatus.textContent = String(err);
+    installUpdateBtn.disabled = false;
+    installUpdateBtn.textContent = "Install & Restart";
+  }
+});
+
 themeGroup.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
   if (!btn?.dataset.value) return;
@@ -220,6 +273,13 @@ testBtn.addEventListener("click", async () => {
 
 async function init() {
   try {
+    const version = await invoke<string>("get_app_version");
+    appVersionBadge.textContent = `v${version}`;
+  } catch {
+    // Keep fallback badge text
+  }
+
+  try {
     const initial = await invoke<AppSettings>("get_settings");
     renderSettings(initial);
   } catch (err) {
@@ -228,6 +288,10 @@ async function init() {
 
   await listen<AppSettings>("settings-changed", ({ payload }) => {
     renderSettings(payload);
+  });
+
+  await listen<UpdateInfo>("update-available", ({ payload }) => {
+    showUpdateAvailable(payload);
   });
 }
 

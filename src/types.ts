@@ -17,10 +17,18 @@ export interface AppSettings {
   show_touch_bubble: boolean;
   auto_translate_selection: boolean;
   launch_at_startup: boolean;
+  check_updates_on_startup: boolean;
   source_lang: string;
   target_lang: string;
   snip_hotkey: SnipHotkey;
   theme: ThemeMode;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  current_version: string;
+  version: string | null;
+  body: string | null;
 }
 
 export interface TranslationPayload {

@@ -20,13 +20,73 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
+use tauri_plugin_updater::UpdaterExt;
 use translator::TranslatorService;
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct UpdateInfo {
+    available: bool,
+    current_version: String,
+    version: Option<String>,
+    body: Option<String>,
+}
 
 struct AppState {
     settings: Arc<RwLock<AppSettings>>,
     translator: Arc<TranslatorService>,
     config_path: PathBuf,
     popup_hovered: Arc<AtomicBool>,
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
+    let current_version = app.package_info().version.to_string();
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {e}"))?;
+
+    match updater.check().await {
+        Ok(Some(update)) => Ok(UpdateInfo {
+            available: true,
+            current_version,
+            version: Some(update.version.clone()),
+            body: update.body.clone(),
+        }),
+        Ok(None) => Ok(UpdateInfo {
+            available: false,
+            current_version,
+            version: None,
+            body: None,
+        }),
+        Err(e) => Err(format!("Update check failed: {e}")),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {e}"))?;
+
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+    else {
+        return Err("Already up to date".to_string());
+    };
+
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Failed to install update: {e}"))?;
+
+    app.restart();
 }
 
 #[tauri::command]
@@ -483,6 +543,8 @@ fn configure_overlay_windows(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let config_path = app
                 .path()
@@ -492,6 +554,7 @@ pub fn run() {
 
             let initial_settings = AppSettings::load_from(&config_path);
             let show_touch = initial_settings.show_touch_bubble;
+            let check_updates = initial_settings.check_updates_on_startup;
             let _ = autostart::sync_autostart(initial_settings.launch_at_startup);
 
             let settings = Arc::new(RwLock::new(initial_settings));
@@ -519,6 +582,24 @@ pub fn run() {
 
             spawn_hover_loop(app.handle().clone(), settings, translator, popup_hovered);
 
+            if check_updates {
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    if let Ok(updater) = app_handle.updater() {
+                        if let Ok(Some(update)) = updater.check().await {
+                            let info = UpdateInfo {
+                                available: true,
+                                current_version: app_handle.package_info().version.to_string(),
+                                version: Some(update.version.clone()),
+                                body: update.body.clone(),
+                            };
+                            let _ = app_handle.emit("update-available", info);
+                        }
+                    }
+                });
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -530,6 +611,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_app_version,
+            check_for_updates,
+            install_update,
             get_settings,
             update_settings,
             hide_popup,

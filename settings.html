@@ -247,6 +247,36 @@
       </section>
 
       <section class="card">
+        <div class="label-row">
+          <h2>Updates</h2>
+          <span id="app-version" class="value-pill">v0.1.0</span>
+        </div>
+
+        <div class="field">
+          <div class="toggle-row">
+            <div>
+              <label for="updates-startup-toggle">Check for Updates on Startup</label>
+              <p class="hint">Automatically check GitHub Releases for new versions in the background.</p>
+            </div>
+            <label class="switch switch-sm">
+              <input id="updates-startup-toggle" type="checkbox" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="update-banner" class="update-banner hidden">
+          <span id="update-banner-text" class="update-banner-text"></span>
+          <button id="install-update-btn" class="primary-btn" type="button">Install &amp; Restart</button>
+        </div>
+
+        <div class="sandbox-actions">
+          <button id="check-updates-btn" class="secondary-btn" type="button">Check for Updates</button>
+          <span id="update-status" class="status-msg"></span>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Test Sandbox</h2>
         <div class="sandbox-grid">
           <input id="test-word" type="text" value="resilient" placeholder="Hovered word (e.g. resilient)" />
