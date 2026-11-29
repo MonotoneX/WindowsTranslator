@@ -73,12 +73,13 @@ overlay.addEventListener("pointerdown", (e) => {
 
   startX = e.clientX;
   startY = e.clientY;
-  updateBox(startX, startY);
 });
 
 overlay.addEventListener("pointermove", (e) => {
   if (activePointerId !== e.pointerId) return;
-  updateBox(e.clientX, e.clientY);
+  if (Math.abs(e.clientX - startX) >= 6 || Math.abs(e.clientY - startY) >= 6) {
+    updateBox(e.clientX, e.clientY);
+  }
 });
 
 overlay.addEventListener("pointerup", async (e) => {
@@ -90,12 +91,16 @@ overlay.addEventListener("pointerup", async (e) => {
   const height = Math.abs(e.clientY - startY);
   resetSelection();
 
-  if (width < 12 || height < 12) {
-    await invoke("cancel_region_snip");
+  const dpr = window.devicePixelRatio || 1;
+
+  // Tap on a specific spot: auto-detect text at that coordinate (UIA + OCR fallback)
+  if (width < 12 && height < 12) {
+    const tapX = originX + Math.round(e.clientX * dpr);
+    const tapY = originY + Math.round(e.clientY * dpr);
+    await invoke("complete_point_capture", { x: tapX, y: tapY });
     return;
   }
 
-  const dpr = window.devicePixelRatio || 1;
   const physX = originX + Math.round(left * dpr);
   const physY = originY + Math.round(top * dpr);
   const physW = Math.round(width * dpr);
