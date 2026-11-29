@@ -15,6 +15,8 @@ export interface AppSettings {
   auto_dismiss_ms: number;
   show_capture_highlight: boolean;
   show_touch_bubble: boolean;
+  touch_bubble_size: number;
+  touch_bubble_opacity: number;
   auto_translate_selection: boolean;
   launch_at_startup: boolean;
   check_updates_on_startup: boolean;

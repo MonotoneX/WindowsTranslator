@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WindowsTranslator — Settings</title>
+    <title>WindowsTranslator - Settings</title>
     <link rel="stylesheet" href="/src/settings.css" />
   </head>
   <body>
@@ -14,7 +14,7 @@
           <div>
             <h1>WindowsTranslator</h1>
             <p class="subtitle">
-              Instant screen translation — Selected Text, UI Automation &amp; Windows OCR
+              Instant screen translation: Selected Text, UI Automation &amp; Windows OCR
             </p>
           </div>
         </div>
@@ -140,14 +140,14 @@
       </section>
 
       <section class="card">
-        <h2>Touch &amp; Tablet Mode (Surface Pro)</h2>
+        <h2>Touch &amp; Tablet Mode</h2>
 
         <div class="field">
           <div class="toggle-row">
             <div>
               <label for="touch-bubble-toggle">Floating Touch Button</label>
               <p class="hint">
-                Shows a draggable button on screen. Tap to translate selected text, or snip a region with your finger or Pen.
+                Shows a draggable button on screen. Tap to translate selected text, or tap/drag on screen to auto-detect or snip.
               </p>
             </div>
             <label class="switch switch-sm">
@@ -157,12 +157,28 @@
           </div>
         </div>
 
+        <div class="field" id="touch-size-field">
+          <div class="label-row">
+            <label for="touch-size">Floating Button Size</label>
+            <span id="touch-size-value" class="value-pill">52 px</span>
+          </div>
+          <input id="touch-size" type="range" min="36" max="84" step="2" value="52" />
+        </div>
+
+        <div class="field" id="touch-opacity-field">
+          <div class="label-row">
+            <label for="touch-opacity">Floating Button Opacity</label>
+            <span id="touch-opacity-value" class="value-pill">90%</span>
+          </div>
+          <input id="touch-opacity" type="range" min="25" max="100" step="5" value="90" />
+        </div>
+
         <div class="field">
           <div class="toggle-row">
             <div>
               <label for="auto-selection-toggle">Auto-Translate on Text Selection</label>
               <p class="hint">
-                Automatically translates whenever you highlight text with touch handles or mouse — no hotkey needed.
+                Automatically translates whenever you highlight text with touch handles or mouse, with no hotkey needed.
               </p>
             </div>
             <label class="switch switch-sm">

@@ -43,8 +43,8 @@ body {
 }
 
 .bubble {
-  width: 50px;
-  height: 50px;
+  width: var(--bubble-size, 52px);
+  height: var(--bubble-size, 52px);
   border-radius: 50%;
   border: 1.5px solid var(--bubble-border);
   background: var(--bubble-bg);
@@ -54,9 +54,14 @@ body {
   align-items: center;
   justify-content: center;
   cursor: grab;
-  opacity: 0.92;
+  opacity: var(--bubble-opacity, 0.9);
   touch-action: none;
   transition: transform 0.12s ease, opacity 0.15s ease, filter 0.15s ease;
+}
+
+.bubble svg {
+  width: calc(var(--bubble-size, 52px) * 0.46);
+  height: calc(var(--bubble-size, 52px) * 0.46);
 }
 
 .bubble:hover {

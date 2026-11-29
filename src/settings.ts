@@ -27,6 +27,12 @@ const snipHotkeySelect = document.getElementById("snip-hotkey") as HTMLSelectEle
 const snipNowBtn = document.getElementById("snip-now-btn") as HTMLButtonElement;
 
 const touchBubbleToggle = document.getElementById("touch-bubble-toggle") as HTMLInputElement;
+const touchSizeField = document.getElementById("touch-size-field") as HTMLDivElement;
+const touchSizeSlider = document.getElementById("touch-size") as HTMLInputElement;
+const touchSizeValue = document.getElementById("touch-size-value") as HTMLSpanElement;
+const touchOpacityField = document.getElementById("touch-opacity-field") as HTMLDivElement;
+const touchOpacitySlider = document.getElementById("touch-opacity") as HTMLInputElement;
+const touchOpacityValue = document.getElementById("touch-opacity-value") as HTMLSpanElement;
 const autoSelectionToggle = document.getElementById("auto-selection-toggle") as HTMLInputElement;
 const startupToggle = document.getElementById("startup-toggle") as HTMLInputElement;
 
@@ -61,6 +67,8 @@ let currentSettings: AppSettings = {
   auto_dismiss_ms: 6000,
   show_capture_highlight: true,
   show_touch_bubble: false,
+  touch_bubble_size: 52,
+  touch_bubble_opacity: 90,
   auto_translate_selection: false,
   launch_at_startup: true,
   check_updates_on_startup: true,
@@ -93,6 +101,12 @@ function renderSettings(settings: AppSettings) {
 
   snipHotkeySelect.value = settings.snip_hotkey;
   touchBubbleToggle.checked = settings.show_touch_bubble;
+  touchSizeSlider.value = String(settings.touch_bubble_size);
+  touchSizeValue.textContent = `${settings.touch_bubble_size} px`;
+  touchOpacitySlider.value = String(settings.touch_bubble_opacity);
+  touchOpacityValue.textContent = `${settings.touch_bubble_opacity}%`;
+  touchSizeField.classList.toggle("disabled", !settings.show_touch_bubble);
+  touchOpacityField.classList.toggle("disabled", !settings.show_touch_bubble);
   autoSelectionToggle.checked = settings.auto_translate_selection;
   startupToggle.checked = settings.launch_at_startup;
   updatesStartupToggle.checked = settings.check_updates_on_startup;
@@ -176,6 +190,22 @@ snipNowBtn.addEventListener("click", () => {
 
 touchBubbleToggle.addEventListener("change", () => {
   void saveSettings({ show_touch_bubble: touchBubbleToggle.checked });
+});
+
+touchSizeSlider.addEventListener("input", () => {
+  touchSizeValue.textContent = `${touchSizeSlider.value} px`;
+});
+
+touchSizeSlider.addEventListener("change", () => {
+  void saveSettings({ touch_bubble_size: Number(touchSizeSlider.value) });
+});
+
+touchOpacitySlider.addEventListener("input", () => {
+  touchOpacityValue.textContent = `${touchOpacitySlider.value}%`;
+});
+
+touchOpacitySlider.addEventListener("change", () => {
+  void saveSettings({ touch_bubble_opacity: Number(touchOpacitySlider.value) });
 });
 
 autoSelectionToggle.addEventListener("change", () => {

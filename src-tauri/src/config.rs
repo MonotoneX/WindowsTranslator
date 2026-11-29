@@ -56,6 +56,8 @@ pub struct AppSettings {
     pub auto_dismiss_ms: u64,
     pub show_capture_highlight: bool,
     pub show_touch_bubble: bool,
+    pub touch_bubble_size: u32,
+    pub touch_bubble_opacity: u8,
     pub auto_translate_selection: bool,
     pub launch_at_startup: bool,
     pub check_updates_on_startup: bool,
@@ -77,6 +79,8 @@ impl Default for AppSettings {
             auto_dismiss_ms: 6000,
             show_capture_highlight: true,
             show_touch_bubble: false,
+            touch_bubble_size: 52,
+            touch_bubble_opacity: 90,
             auto_translate_selection: false,
             launch_at_startup: true,
             check_updates_on_startup: true,
@@ -100,6 +104,8 @@ impl AppSettings {
     pub fn sanitized(mut self) -> Self {
         self.pause_delay_ms = self.pause_delay_ms.clamp(150, 3000);
         self.auto_dismiss_ms = self.auto_dismiss_ms.clamp(1500, 30000);
+        self.touch_bubble_size = self.touch_bubble_size.clamp(36, 84);
+        self.touch_bubble_opacity = self.touch_bubble_opacity.clamp(25, 100);
         let src = self.source_lang.trim().to_lowercase();
         self.source_lang = if src.is_empty() { "en".to_string() } else { src };
         let dst = self.target_lang.trim().to_lowercase();

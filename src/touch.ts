@@ -70,16 +70,25 @@ bubble.addEventListener("pointercancel", (e) => {
   }
 });
 
+function applyBubbleAppearance(settings: AppSettings) {
+  applyTheme(settings.theme);
+  document.documentElement.style.setProperty("--bubble-size", `${settings.touch_bubble_size}px`);
+  document.documentElement.style.setProperty(
+    "--bubble-opacity",
+    String(settings.touch_bubble_opacity / 100),
+  );
+}
+
 async function init() {
   try {
     const initial = await invoke<AppSettings>("get_settings");
-    applyTheme(initial.theme);
+    applyBubbleAppearance(initial);
   } catch {
-    // Keep system default
+    // Keep defaults
   }
 
   await listen<AppSettings>("settings-changed", ({ payload }) => {
-    applyTheme(payload.theme);
+    applyBubbleAppearance(payload);
   });
 }
 
