@@ -1,0 +1,136 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { AppSettings, LookupGranularity, ModifierKey, TriggerMode } from "./types";
+
+const enabledToggle = document.getElementById("enabled-toggle") as HTMLInputElement;
+const triggerModeGroup = document.getElementById("trigger-mode-group") as HTMLDivElement;
+const modifierKeyField = document.getElementById("modifier-key-field") as HTMLDivElement;
+const modifierKeySelect = document.getElementById("modifier-key") as HTMLSelectElement;
+const pauseDelayField = document.getElementById("pause-delay-field") as HTMLDivElement;
+const pauseDelaySlider = document.getElementById("pause-delay") as HTMLInputElement;
+const pauseDelayValue = document.getElementById("pause-delay-value") as HTMLSpanElement;
+
+const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
+const autoDismissSlider = document.getElementById("auto-dismiss") as HTMLInputElement;
+const autoDismissValue = document.getElementById("auto-dismiss-value") as HTMLSpanElement;
+
+const testWordInput = document.getElementById("test-word") as HTMLInputElement;
+const testSentenceInput = document.getElementById("test-sentence") as HTMLInputElement;
+const testBtn = document.getElementById("test-btn") as HTMLButtonElement;
+const statusMsg = document.getElementById("status-msg") as HTMLSpanElement;
+
+let currentSettings: AppSettings = {
+  enabled: true,
+  trigger_mode: "both",
+  modifier_key: "alt",
+  pause_delay_ms: 450,
+  granularity: "both",
+  auto_dismiss_ms: 6000,
+};
+
+function setSegmentedActive(container: HTMLElement, value: string) {
+  container.querySelectorAll<HTMLButtonElement>("button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.value === value);
+  });
+}
+
+function renderSettings(settings: AppSettings) {
+  currentSettings = settings;
+  enabledToggle.checked = settings.enabled;
+  setSegmentedActive(triggerModeGroup, settings.trigger_mode);
+  modifierKeySelect.value = settings.modifier_key;
+
+  pauseDelaySlider.value = String(settings.pause_delay_ms);
+  pauseDelayValue.textContent = `${settings.pause_delay_ms} ms`;
+
+  setSegmentedActive(granularityGroup, settings.granularity);
+
+  autoDismissSlider.value = String(settings.auto_dismiss_ms);
+  autoDismissValue.textContent = `${(settings.auto_dismiss_ms / 1000).toFixed(1)} s`;
+
+  modifierKeyField.classList.toggle("disabled", settings.trigger_mode === "auto");
+  pauseDelayField.classList.toggle("disabled", settings.trigger_mode === "modifier");
+}
+
+async function saveSettings(patch: Partial<AppSettings>) {
+  const next: AppSettings = { ...currentSettings, ...patch };
+  renderSettings(next);
+  try {
+    const saved = await invoke<AppSettings>("update_settings", { newSettings: next });
+    renderSettings(saved);
+    statusMsg.textContent = "Settings saved";
+    window.setTimeout(() => {
+      if (statusMsg.textContent === "Settings saved") {
+        statusMsg.textContent = "";
+      }
+    }, 1500);
+  } catch (err) {
+    statusMsg.textContent = `Save error: ${String(err)}`;
+  }
+}
+
+enabledToggle.addEventListener("change", () => {
+  void saveSettings({ enabled: enabledToggle.checked });
+});
+
+triggerModeGroup.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
+  if (!btn?.dataset.value) return;
+  void saveSettings({ trigger_mode: btn.dataset.value as TriggerMode });
+});
+
+modifierKeySelect.addEventListener("change", () => {
+  void saveSettings({ modifier_key: modifierKeySelect.value as ModifierKey });
+});
+
+pauseDelaySlider.addEventListener("input", () => {
+  pauseDelayValue.textContent = `${pauseDelaySlider.value} ms`;
+});
+
+pauseDelaySlider.addEventListener("change", () => {
+  void saveSettings({ pause_delay_ms: Number(pauseDelaySlider.value) });
+});
+
+granularityGroup.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
+  if (!btn?.dataset.value) return;
+  void saveSettings({ granularity: btn.dataset.value as LookupGranularity });
+});
+
+autoDismissSlider.addEventListener("input", () => {
+  autoDismissValue.textContent = `${(Number(autoDismissSlider.value) / 1000).toFixed(1)} s`;
+});
+
+autoDismissSlider.addEventListener("change", () => {
+  void saveSettings({ auto_dismiss_ms: Number(autoDismissSlider.value) });
+});
+
+testBtn.addEventListener("click", async () => {
+  testBtn.disabled = true;
+  statusMsg.textContent = "Translating...";
+  try {
+    const word = testWordInput.value.trim() || null;
+    const sentence = testSentenceInput.value.trim() || null;
+    await invoke("test_translate_popup", { word, sentence });
+    statusMsg.textContent = "Popup shown";
+  } catch (err) {
+    statusMsg.textContent = String(err);
+  } finally {
+    testBtn.disabled = false;
+  }
+});
+
+async function init() {
+  try {
+    const initial = await invoke<AppSettings>("get_settings");
+    renderSettings(initial);
+  } catch (err) {
+    statusMsg.textContent = `Failed to load settings: ${String(err)}`;
+  }
+
+  await listen<AppSettings>("settings-changed", ({ payload }) => {
+    renderSettings(payload);
+  });
+}
+
+void init();

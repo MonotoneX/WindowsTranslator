@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WindowsTranslator — Settings</title>
+    <link rel="stylesheet" href="/src/settings.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div>
+          <h1>WindowsTranslator</h1>
+          <p class="subtitle">Instant English → Arabic screen translation (UI Automation + Windows OCR)</p>
+        </div>
+        <label class="switch" title="Enable or pause screen translation">
+          <input id="enabled-toggle" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </header>
+
+      <section class="card">
+        <h2>Trigger Behavior</h2>
+
+        <div class="field">
+          <label for="trigger-mode">Hover Trigger Mode</label>
+          <div class="segmented" id="trigger-mode-group">
+            <button type="button" data-value="modifier">Hold Modifier</button>
+            <button type="button" data-value="auto">Auto-Hover</button>
+            <button type="button" data-value="both">Both</button>
+          </div>
+          <p class="hint">
+            Use a modifier key for on-demand lookup, auto-hover after pausing the mouse, or both together.
+          </p>
+        </div>
+
+        <div class="field" id="modifier-key-field">
+          <label for="modifier-key">Modifier Key</label>
+          <select id="modifier-key">
+            <option value="alt">Alt</option>
+            <option value="ctrl">Ctrl</option>
+            <option value="shift">Shift</option>
+            <option value="win">Windows Key (Win)</option>
+          </select>
+        </div>
+
+        <div class="field" id="pause-delay-field">
+          <div class="label-row">
+            <label for="pause-delay">Auto-Hover Pause Delay</label>
+            <span id="pause-delay-value" class="value-pill">450 ms</span>
+          </div>
+          <input id="pause-delay" type="range" min="150" max="2000" step="50" value="450" />
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Translation & Popup</h2>
+
+        <div class="field">
+          <label>Lookup Granularity</label>
+          <div class="segmented" id="granularity-group">
+            <button type="button" data-value="word">Word</button>
+            <button type="button" data-value="sentence">Sentence</button>
+            <button type="button" data-value="both">Both</button>
+          </div>
+          <p class="hint">
+            "Both" shows the hovered word translation on top and the full sentence in context underneath.
+          </p>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="auto-dismiss">Popup Auto-Dismiss</label>
+            <span id="auto-dismiss-value" class="value-pill">6.0 s</span>
+          </div>
+          <input id="auto-dismiss" type="range" min="2000" max="15000" step="500" value="6000" />
+          <p class="hint">Hover over the popup at any time to keep it open and copy the Arabic text.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Test Sandbox</h2>
+        <div class="sandbox-grid">
+          <input id="test-word" type="text" value="resilient" placeholder="Hovered word (e.g. resilient)" />
+          <input
+            id="test-sentence"
+            type="text"
+            value="Modern desktop apps should be fast and resilient."
+            placeholder="Surrounding sentence"
+          />
+        </div>
+        <div class="sandbox-actions">
+          <button id="test-btn" class="primary-btn" type="button">Preview Floating RTL Popup</button>
+          <span id="status-msg" class="status-msg"></span>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/settings.ts"></script>
+  </body>
+</html>
