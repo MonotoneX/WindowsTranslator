@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Select Region</title>
+    <link rel="stylesheet" href="/src/snip.css" />
+  </head>
+  <body>
+    <div id="overlay" class="overlay">
+      <div class="banner">
+        Drag a rectangle over any text to translate • <strong>Esc</strong> or Right-Click to cancel
+      </div>
+      <div id="selection" class="selection hidden">
+        <span id="dimensions" class="dimensions"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/snip.ts"></script>
+  </body>
+</html>

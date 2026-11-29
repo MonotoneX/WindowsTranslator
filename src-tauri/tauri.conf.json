@@ -32,12 +32,26 @@
         "title": "WindowsTranslator — Settings",
         "url": "settings.html",
         "width": 540,
-        "height": 680,
+        "height": 760,
         "resizable": true,
         "minWidth": 460,
         "minHeight": 540,
         "visible": true,
         "center": true
+      },
+      {
+        "label": "snip",
+        "title": "Select Region",
+        "url": "snip.html",
+        "width": 800,
+        "height": 600,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

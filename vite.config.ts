@@ -16,6 +16,7 @@ export default defineConfig({
       input: {
         popup: resolve(__dirname, "popup.html"),
         settings: resolve(__dirname, "settings.html"),
+        snip: resolve(__dirname, "snip.html"),
       },
     },
   },

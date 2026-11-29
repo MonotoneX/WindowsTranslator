@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for popup and settings windows",
-  "windows": ["popup", "settings"],
+  "windows": ["popup", "settings", "snip"],
   "permissions": [
     "core:default",
     "core:event:default",

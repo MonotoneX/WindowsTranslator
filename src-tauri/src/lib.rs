@@ -3,12 +3,16 @@ mod hover_loop;
 mod screen_reader;
 mod translator;
 
-use config::AppSettings;
-use hover_loop::{select_targets, show_popup_near, spawn_hover_loop, translate_and_emit, LoadingPayload};
-use screen_reader::CaptureSource;
+use config::{AppSettings, LookupGranularity};
+use hover_loop::{
+    hide_snip_overlay, open_snip_overlay, select_targets, show_popup_near, spawn_hover_loop,
+    translate_and_emit, ErrorPayload, LoadingPayload,
+};
+use screen_reader::{capture_region_ocr, CaptureSource};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -60,6 +64,81 @@ fn set_popup_hovered(state: State<'_, AppState>, hovered: bool) {
 }
 
 #[tauri::command]
+fn start_region_snip(app: AppHandle, state: State<'_, AppState>) {
+    open_snip_overlay(&app, &state.popup_hovered);
+}
+
+#[tauri::command]
+fn cancel_region_snip(app: AppHandle) {
+    hide_snip_overlay(&app);
+}
+
+#[tauri::command]
+async fn complete_region_snip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    // Hide the overlay first and let the desktop compositor repaint before grabbing pixels
+    hide_snip_overlay(&app);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let cfg = state
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .map_err(|_| "Failed to read settings".to_string())?;
+
+    let popup_x = x + width;
+    let popup_y = y + height;
+
+    let ocr_res = tokio::task::spawn_blocking(move || capture_region_ocr(x, y, width, height))
+        .await
+        .map_err(|e| format!("Region OCR task failed: {e}"))?;
+
+    match ocr_res {
+        Ok(text) => {
+            show_popup_near(&app, popup_x, popup_y);
+            let _ = app.emit(
+                "translation-loading",
+                LoadingPayload {
+                    source: CaptureSource::Ocr,
+                    preview_text: text.clone(),
+                },
+            );
+
+            translate_and_emit(
+                &app,
+                &state.translator,
+                None,
+                Some(text),
+                CaptureSource::Ocr,
+                LookupGranularity::Sentence,
+                cfg.auto_dismiss_ms,
+                cfg.translation_provider,
+                &cfg.deepl_api_key,
+            )
+            .await;
+            Ok(())
+        }
+        Err(err) => {
+            show_popup_near(&app, popup_x, popup_y);
+            let _ = app.emit(
+                "translation-error",
+                ErrorPayload {
+                    message: err,
+                    auto_dismiss_ms: cfg.auto_dismiss_ms,
+                },
+            );
+            Ok(())
+        }
+    }
+}
+
+#[tauri::command]
 async fn test_translate_popup(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -106,6 +185,8 @@ async fn test_translate_popup(
         CaptureSource::Mock,
         cfg.granularity,
         cfg.auto_dismiss_ms,
+        cfg.translation_provider,
+        &cfg.deepl_api_key,
     )
     .await;
 
@@ -121,18 +202,23 @@ fn show_settings_window(app: &AppHandle) {
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let snip_region = MenuItem::with_id(app, "snip_region", "Snip Region to Translate...", true, None::<&str>)?;
     let open_settings = MenuItem::with_id(app, "open_settings", "Settings...", true, None::<&str>)?;
     let toggle_enabled =
         MenuItem::with_id(app, "toggle_enabled", "Pause / Resume Translation", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit WindowsTranslator", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open_settings, &toggle_enabled, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&snip_region, &open_settings, &toggle_enabled, &sep, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .tooltip("WindowsTranslator (EN → AR)")
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "snip_region" => {
+                let state = app.state::<AppState>();
+                open_snip_overlay(app, &state.popup_hovered);
+            }
             "open_settings" => show_settings_window(app),
             "toggle_enabled" => {
                 let state = app.state::<AppState>();
@@ -246,6 +332,9 @@ pub fn run() {
             update_settings,
             hide_popup,
             set_popup_hovered,
+            start_region_snip,
+            cancel_region_snip,
+            complete_region_snip,
             test_translate_popup,
         ])
         .run(tauri::generate_context!())

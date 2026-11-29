@@ -1,12 +1,12 @@
-use crate::config::{AppSettings, LookupGranularity, TriggerMode};
-use crate::screen_reader::{create_screen_reader, CaptureSource};
+use crate::config::{AppSettings, LookupGranularity, TranslationProvider, TriggerMode};
+use crate::screen_reader::{create_screen_reader, virtual_screen_bounds, CaptureSource};
 use crate::translator::TranslatorService;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 const POLL_INTERVAL_MS: u64 = 40;
 const DWELL_RADIUS_PX: i32 = 6;
@@ -37,6 +37,44 @@ pub struct ErrorPayload {
     pub auto_dismiss_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SnipStartPayload {
+    pub origin_x: i32,
+    pub origin_y: i32,
+}
+
+pub fn open_snip_overlay(app: &AppHandle, popup_hovered: &AtomicBool) {
+    hide_popup_window(app, popup_hovered);
+    let Some(snip) = app.get_webview_window("snip") else {
+        return;
+    };
+
+    let bounds = virtual_screen_bounds();
+    let _ = snip.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+    let _ = snip.set_size(PhysicalSize::new(bounds.width as u32, bounds.height as u32));
+    let _ = snip.show();
+    let _ = snip.set_focus();
+    let _ = app.emit(
+        "snip-start",
+        SnipStartPayload {
+            origin_x: bounds.x,
+            origin_y: bounds.y,
+        },
+    );
+}
+
+pub fn hide_snip_overlay(app: &AppHandle) {
+    if let Some(snip) = app.get_webview_window("snip") {
+        let _ = snip.hide();
+    }
+}
+
+fn is_snip_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("snip")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
 pub fn spawn_hover_loop(
     app: AppHandle,
     settings: Arc<RwLock<AppSettings>>,
@@ -53,6 +91,7 @@ pub fn spawn_hover_loop(
         let mut prev_modifier_pressed = false;
         let mut prev_mouse_down = false;
         let mut prev_escape_down = false;
+        let mut prev_snip_hotkey = false;
         let mut modifier_triggered_this_press = false;
 
         loop {
@@ -63,7 +102,7 @@ pub fn spawn_hover_loop(
                 Err(_) => continue,
             };
 
-            let Some(cursor) = reader.cursor_state(cfg.modifier_key) else {
+            let Some(cursor) = reader.cursor_state(cfg.modifier_key, cfg.snip_hotkey) else {
                 // On Linux dev stub, cursor_state returns None; sleep longer to stay completely idle.
                 thread::sleep(Duration::from_millis(250));
                 continue;
@@ -74,6 +113,25 @@ pub fn spawn_hover_loop(
 
             let escape_just_pressed = cursor.escape_pressed && !prev_escape_down;
             prev_escape_down = cursor.escape_pressed;
+
+            let snip_just_pressed = cursor.snip_hotkey_pressed && !prev_snip_hotkey;
+            prev_snip_hotkey = cursor.snip_hotkey_pressed;
+
+            if is_snip_visible(&app) {
+                if escape_just_pressed {
+                    hide_snip_overlay(&app);
+                }
+                anchor = None;
+                prev_modifier_pressed = cursor.modifier_pressed;
+                continue;
+            }
+
+            if snip_just_pressed {
+                open_snip_overlay(&app, &popup_hovered);
+                anchor = None;
+                prev_modifier_pressed = cursor.modifier_pressed;
+                continue;
+            }
 
             let popup_visible = is_popup_visible(&app);
             let inside_popup = popup_visible && is_point_inside_popup(&app, cursor.x, cursor.y);
@@ -164,6 +222,8 @@ pub fn spawn_hover_loop(
             let translator_clone = translator.clone();
             let granularity = cfg.granularity;
             let auto_dismiss_ms = cfg.auto_dismiss_ms;
+            let provider = cfg.translation_provider;
+            let deepl_api_key = cfg.deepl_api_key.clone();
             let source = capture.source;
             let cx = capture.cursor_x;
             let cy = capture.cursor_y;
@@ -186,6 +246,8 @@ pub fn spawn_hover_loop(
                     source,
                     granularity,
                     auto_dismiss_ms,
+                    provider,
+                    &deepl_api_key,
                 )
                 .await;
             });
@@ -236,16 +298,26 @@ pub async fn translate_and_emit(
     source: CaptureSource,
     granularity: LookupGranularity,
     auto_dismiss_ms: u64,
+    provider: TranslationProvider,
+    deepl_api_key: &str,
 ) {
     let word_fut = async {
         match &word_en {
-            Some(w) => Some(translator.translate_en_to_ar(w).await),
+            Some(w) => Some(
+                translator
+                    .translate_en_to_ar(w, provider, deepl_api_key)
+                    .await,
+            ),
             None => None,
         }
     };
     let sentence_fut = async {
         match &sentence_en {
-            Some(s) => Some(translator.translate_en_to_ar(s).await),
+            Some(s) => Some(
+                translator
+                    .translate_en_to_ar(s, provider, deepl_api_key)
+                    .await,
+            ),
             None => None,
         }
     };
