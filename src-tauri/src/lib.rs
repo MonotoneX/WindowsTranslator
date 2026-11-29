@@ -629,7 +629,11 @@ mod win_no_activate {
             if guard.contains_key(&key) {
                 return;
             }
-            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, no_activate_wndproc as isize);
+            let prev = SetWindowLongPtrW(
+                hwnd,
+                GWLP_WNDPROC,
+                no_activate_wndproc as *const () as isize,
+            );
             if prev != 0 {
                 guard.insert(key, prev);
             }
