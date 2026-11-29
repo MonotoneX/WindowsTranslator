@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Translation</title>
+    <link rel="stylesheet" href="/src/popup.css" />
+  </head>
+  <body>
+    <div id="card" class="popup-card" role="dialog" aria-live="polite">
+      <div class="popup-header">
+        <div class="badges">
+          <span id="source-badge" class="badge badge-source">TEXT</span>
+          <span class="badge badge-lang">EN → AR</span>
+        </div>
+        <div class="actions">
+          <button id="copy-btn" class="icon-btn" title="Copy Arabic translation" type="button">
+            Copy
+          </button>
+          <button id="close-btn" class="icon-btn icon-close" title="Close (Esc)" type="button">
+            ×
+          </button>
+        </div>
+      </div>
+
+      <div id="loading-state" class="state hidden">
+        <div class="spinner"></div>
+        <span id="loading-text" class="muted-ltr" dir="ltr">Translating...</span>
+      </div>
+
+      <div id="error-state" class="state error-text hidden"></div>
+
+      <div id="result-state" class="result-body hidden">
+        <div id="word-block" class="translation-block hidden">
+          <div id="word-ar" class="arabic-primary" dir="rtl" lang="ar"></div>
+          <div id="word-en" class="english-sub" dir="ltr"></div>
+        </div>
+
+        <div id="divider" class="divider hidden"></div>
+
+        <div id="sentence-block" class="translation-block hidden">
+          <div id="sentence-ar" class="arabic-secondary" dir="rtl" lang="ar"></div>
+          <div id="sentence-en" class="english-sub" dir="ltr"></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/popup.ts"></script>
+  </body>
+</html>
