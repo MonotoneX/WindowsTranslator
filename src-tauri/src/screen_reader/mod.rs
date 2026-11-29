@@ -19,6 +19,8 @@ pub struct CursorState {
     pub x: i32,
     pub y: i32,
     pub modifier_pressed: bool,
+    pub mouse_button_down: bool,
+    pub escape_pressed: bool,
 }
 
 #[derive(Debug, Clone)]

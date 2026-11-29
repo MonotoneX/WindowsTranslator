@@ -12,6 +12,7 @@ const POLL_INTERVAL_MS: u64 = 40;
 const DWELL_RADIUS_PX: i32 = 6;
 const RETRIGGER_MOVE_PX: i32 = 14;
 const MODIFIER_SETTLE_MS: u64 = 110;
+const MIN_TRIGGER_INTERVAL_MS: u64 = 350;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TranslationPayload {
@@ -48,7 +49,10 @@ pub fn spawn_hover_loop(
         let mut anchor: Option<(i32, i32)> = None;
         let mut dwell_since = Instant::now();
         let mut last_triggered_pos: Option<(i32, i32)> = None;
+        let mut last_triggered_at = Instant::now() - Duration::from_secs(10);
         let mut prev_modifier_pressed = false;
+        let mut prev_mouse_down = false;
+        let mut prev_escape_down = false;
         let mut modifier_triggered_this_press = false;
 
         loop {
@@ -59,24 +63,36 @@ pub fn spawn_hover_loop(
                 Err(_) => continue,
             };
 
-            if !cfg.enabled || popup_hovered.load(Ordering::Relaxed) {
-                anchor = None;
-                continue;
-            }
-
             let Some(cursor) = reader.cursor_state(cfg.modifier_key) else {
                 // On Linux dev stub, cursor_state returns None; sleep longer to stay completely idle.
                 thread::sleep(Duration::from_millis(250));
                 continue;
             };
 
-            if !cursor.modifier_pressed {
-                modifier_triggered_this_press = false;
+            let mouse_just_pressed = cursor.mouse_button_down && !prev_mouse_down;
+            prev_mouse_down = cursor.mouse_button_down;
+
+            let escape_just_pressed = cursor.escape_pressed && !prev_escape_down;
+            prev_escape_down = cursor.escape_pressed;
+
+            let popup_visible = is_popup_visible(&app);
+            let inside_popup = popup_visible && is_point_inside_popup(&app, cursor.x, cursor.y);
+
+            // Always allow dismissing a visible popup via Escape or clicking outside it
+            if popup_visible && (escape_just_pressed || (mouse_just_pressed && !inside_popup)) {
+                hide_popup_window(&app, &popup_hovered);
+                anchor = None;
+                continue;
             }
 
-            // Skip if cursor is currently inside our own popup window
-            if is_point_inside_popup(&app, cursor.x, cursor.y) {
+            if !cfg.enabled || popup_hovered.load(Ordering::Relaxed) || inside_popup {
+                anchor = None;
+                prev_modifier_pressed = cursor.modifier_pressed;
                 continue;
+            }
+
+            if !cursor.modifier_pressed {
+                modifier_triggered_this_press = false;
             }
 
             // Track cursor stability (dwell)
@@ -114,7 +130,12 @@ pub fn spawn_hover_loop(
                 continue;
             }
 
+            if last_triggered_at.elapsed().as_millis() < MIN_TRIGGER_INTERVAL_MS as u128 {
+                continue;
+            }
+
             last_triggered_pos = Some((cursor.x, cursor.y));
+            last_triggered_at = Instant::now();
             if modifier_trigger {
                 modifier_triggered_this_press = true;
             }
@@ -326,6 +347,30 @@ pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
     }
 
     let _ = popup.show();
+}
+
+pub fn hide_popup_window(app: &AppHandle, popup_hovered: &AtomicBool) {
+    popup_hovered.store(false, Ordering::Relaxed);
+    if let Some(popup) = app.get_webview_window("popup") {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = popup.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                    let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
+                }
+            }
+        }
+        let _ = popup.hide();
+    }
+    let _ = app.emit("translation-hidden", ());
+}
+
+fn is_popup_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("popup")
+        .and_then(|p| p.is_visible().ok())
+        .unwrap_or(false)
 }
 
 fn is_point_inside_popup(app: &AppHandle, x: i32, y: i32) -> bool {

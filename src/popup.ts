@@ -72,7 +72,7 @@ async function fitWindowToCard() {
   }
 }
 
-copyBtn.addEventListener("click", async () => {
+async function handleCopy() {
   if (!latestArabicText) return;
   try {
     await navigator.clipboard.writeText(latestArabicText);
@@ -86,9 +86,29 @@ copyBtn.addEventListener("click", async () => {
       copyBtn.textContent = "Copy";
     }, 1200);
   }
+}
+
+copyBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void handleCopy();
 });
 
-closeBtn.addEventListener("click", () => {
+copyBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void handleCopy();
+});
+
+closeBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  void hidePopup();
+});
+
+closeBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
   void hidePopup();
 });
 
@@ -178,6 +198,10 @@ async function initListeners() {
 
     void fitWindowToCard();
     scheduleDismiss(Math.min(payload.auto_dismiss_ms, 3500));
+  });
+  await listen("translation-hidden", () => {
+    isHovered = false;
+    clearDismissTimer();
   });
 }
 

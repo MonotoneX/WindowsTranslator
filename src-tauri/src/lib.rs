@@ -51,10 +51,7 @@ fn update_settings(
 
 #[tauri::command]
 fn hide_popup(app: AppHandle, state: State<'_, AppState>) {
-    state.popup_hovered.store(false, Ordering::Relaxed);
-    if let Some(popup) = app.get_webview_window("popup") {
-        let _ = popup.hide();
-    }
+    hover_loop::hide_popup_window(&app, &state.popup_hovered);
 }
 
 #[tauri::command]
