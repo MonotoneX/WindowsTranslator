@@ -10,8 +10,8 @@ use hover_loop::{
     spawn_hover_loop, translate_and_emit, ErrorPayload, LoadingPayload,
 };
 use screen_reader::{
-    capture_region_ocr, capture_selected_text_now, virtual_screen_bounds, CaptureBounds,
-    CaptureSource,
+    capture_point_now, capture_region_ocr, capture_selected_text_now, restore_external_focus,
+    virtual_screen_bounds, CaptureBounds, CaptureSource,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +19,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WindowEvent};
 use tauri_plugin_updater::UpdaterExt;
 use translator::TranslatorService;
 
@@ -114,7 +114,7 @@ fn update_settings(
     }
     clean.save_to(&state.config_path)?;
     let _ = autostart::sync_autostart(clean.launch_at_startup);
-    sync_touch_bubble(&app, clean.show_touch_bubble);
+    sync_touch_bubble(&app, clean.show_touch_bubble, clean.touch_bubble_size);
     let _ = app.emit("settings-changed", &clean);
     Ok(clean)
 }
@@ -159,13 +159,16 @@ fn move_touch_bubble(app: AppHandle, dx: i32, dy: i32) {
 
 #[tauri::command]
 async fn trigger_touch_action(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    // Keep the user's previous window focused if WebView2 transiently activated on tap
+    restore_external_focus();
+
     let cfg = state
         .settings
         .read()
         .map(|s| s.clone())
         .map_err(|_| "Failed to read settings".to_string())?;
 
-    // If text is currently selected in any app, translate it immediately; otherwise launch snip overlay
+    // If text is currently selected in any app, translate it immediately; otherwise launch snip/tap overlay
     let selected = tokio::task::spawn_blocking(capture_selected_text_now)
         .await
         .ok()
@@ -212,6 +215,95 @@ async fn trigger_touch_action(app: AppHandle, state: State<'_, AppState>) -> Res
     }
 
     open_snip_overlay(&app, &state.popup_hovered);
+    Ok(())
+}
+
+#[tauri::command]
+async fn complete_point_capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
+    hide_snip_overlay(&app);
+    restore_external_focus();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let cfg = state
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .map_err(|_| "Failed to read settings".to_string())?;
+
+    let source_lang = cfg.source_lang.clone();
+    let capture = tokio::task::spawn_blocking(move || capture_point_now(x, y, &source_lang))
+        .await
+        .ok()
+        .flatten();
+
+    let Some(capture) = capture else {
+        show_popup_near(&app, x, y);
+        let _ = app.emit(
+            "translation-error",
+            ErrorPayload {
+                message: "No readable text found at tapped spot".to_string(),
+                auto_dismiss_ms: cfg.effective_auto_dismiss_ms(),
+            },
+        );
+        return Ok(());
+    };
+
+    let effective_granularity = if capture.source == CaptureSource::Selection {
+        LookupGranularity::Sentence
+    } else {
+        cfg.granularity
+    };
+
+    let (want_word, want_sentence) = select_targets(
+        capture.word.clone(),
+        capture.sentence.clone(),
+        effective_granularity,
+    );
+
+    if want_word.is_none() && want_sentence.is_none() {
+        return Ok(());
+    }
+
+    if cfg.show_capture_highlight {
+        if let Some(bounds) = capture.bounds {
+            flash_capture_highlight(&app, bounds, capture.source);
+        }
+    }
+
+    let preview_text = want_word
+        .clone()
+        .or_else(|| want_sentence.clone())
+        .unwrap_or_default();
+
+    show_popup_near(&app, x, y);
+    let _ = app.emit(
+        "translation-loading",
+        LoadingPayload {
+            source: capture.source,
+            source_lang: cfg.source_lang.clone(),
+            target_lang: cfg.target_lang.clone(),
+            preview_text,
+        },
+    );
+
+    translate_and_emit(
+        &app,
+        &state.translator,
+        want_word,
+        want_sentence,
+        capture.source,
+        effective_granularity,
+        &cfg.source_lang,
+        &cfg.target_lang,
+        cfg.effective_auto_dismiss_ms(),
+    )
+    .await;
+
     Ok(())
 }
 
@@ -436,10 +528,13 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn sync_touch_bubble(app: &AppHandle, visible: bool) {
+fn sync_touch_bubble(app: &AppHandle, visible: bool, bubble_size: u32) {
     let Some(win) = app.get_webview_window("touch") else {
         return;
     };
+
+    let win_dim = (bubble_size.clamp(36, 84) + 16) as f64;
+    let _ = win.set_size(LogicalSize::new(win_dim, win_dim));
 
     if visible {
         // Position docked near the right-middle edge if not already visible
@@ -494,6 +589,54 @@ fn sync_touch_bubble(app: &AppHandle, visible: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win_no_activate {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, MA_NOACTIVATE,
+        WM_MOUSEACTIVATE, WNDPROC,
+    };
+
+    static ORIG_PROCS: OnceLock<Mutex<HashMap<isize, isize>>> = OnceLock::new();
+
+    unsafe extern "system" fn no_activate_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        let orig = ORIG_PROCS
+            .get()
+            .and_then(|m| m.lock().ok())
+            .and_then(|map| map.get(&(hwnd.0 as isize)).copied());
+        if let Some(proc_ptr) = orig {
+            let func: WNDPROC = std::mem::transmute(proc_ptr);
+            CallWindowProcW(func, hwnd, msg, wparam, lparam)
+        } else {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    pub unsafe fn install(hwnd: HWND) {
+        let key = hwnd.0 as isize;
+        let map = ORIG_PROCS.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = map.lock() {
+            if guard.contains_key(&key) {
+                return;
+            }
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, no_activate_wndproc as isize);
+            if prev != 0 {
+                guard.insert(key, prev);
+            }
+        }
+    }
+}
+
 fn configure_overlay_windows(app: &AppHandle) {
     if let Some(highlight) = app.get_webview_window("highlight") {
         let _ = highlight.set_ignore_cursor_events(true);
@@ -518,6 +661,7 @@ fn configure_overlay_windows(app: &AppHandle) {
                             | (WS_EX_TOOLWINDOW.0 as isize)
                             | (WS_EX_TOPMOST.0 as isize);
                         SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+                        win_no_activate::install(h);
                     }
                 }
             }
@@ -554,6 +698,7 @@ pub fn run() {
 
             let initial_settings = AppSettings::load_from(&config_path);
             let show_touch = initial_settings.show_touch_bubble;
+            let touch_size = initial_settings.touch_bubble_size;
             let check_updates = initial_settings.check_updates_on_startup;
             let _ = autostart::sync_autostart(initial_settings.launch_at_startup);
 
@@ -569,7 +714,7 @@ pub fn run() {
             });
 
             configure_overlay_windows(app.handle());
-            sync_touch_bubble(app.handle(), show_touch);
+            sync_touch_bubble(app.handle(), show_touch, touch_size);
 
             // Start minimized in the tray when launched automatically at Windows login
             if std::env::args().any(|arg| arg == "--minimized") {
@@ -608,6 +753,10 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+            } else if window.label() == "touch" {
+                if let WindowEvent::Focused(true) = event {
+                    restore_external_focus();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -621,6 +770,7 @@ pub fn run() {
             start_region_snip,
             cancel_region_snip,
             complete_region_snip,
+            complete_point_capture,
             move_touch_bubble,
             trigger_touch_action,
             test_translate_popup,

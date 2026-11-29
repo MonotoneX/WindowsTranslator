@@ -5,6 +5,7 @@ use super::{
 use crate::config::{ModifierKey, SnipHotkey};
 use std::ffi::c_void;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::core::HSTRING;
 use windows::Globalization::Language;
@@ -23,25 +24,61 @@ use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
     SafeArrayUnaccessData,
 };
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
     IUIAutomationTextRange, IUIAutomationValuePattern, TextUnit_Line, TextUnit_Word,
-    UIA_ButtonControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId,
-    UIA_TreeItemControlTypeId, UIA_ValuePatternId,
+    TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_DataItemControlTypeId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId, UIA_TreeItemControlTypeId,
+    UIA_ValuePatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN,
     VK_S, VK_SHIFT, VK_T, VK_X,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
+    SetForegroundWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
     SM_YVIRTUALSCREEN,
 };
 
 const OCR_CAPTURE_WIDTH: i32 = 560;
 const OCR_CAPTURE_HEIGHT: i32 = 180;
+
+static LAST_EXTERNAL_HWND: AtomicIsize = AtomicIsize::new(0);
+
+fn record_external_foreground() {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid != 0 && pid != std::process::id() {
+            LAST_EXTERNAL_HWND.store(fg.0 as isize, Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn restore_external_focus() {
+    let raw = LAST_EXTERNAL_HWND.load(Ordering::Relaxed);
+    if raw != 0 {
+        unsafe {
+            let fg = GetForegroundWindow();
+            let mut pid: u32 = 0;
+            if !fg.0.is_null() {
+                GetWindowThreadProcessId(fg, Some(&mut pid));
+            }
+            // Only restore if our own process accidentally took focus
+            if pid == std::process::id() {
+                let _ = SetForegroundWindow(HWND(raw as *mut c_void));
+            }
+        }
+    }
+}
 
 pub struct WindowsScreenReader {
     uia: Option<IUIAutomation>,
@@ -79,20 +116,43 @@ impl WindowsScreenReader {
         }
     }
 
-    /// Checks whether the user currently has text selected in the focused element (or element under cursor).
+    /// Checks whether the user currently has text selected in the focused element,
+    /// the last external foreground window, or the element under the cursor.
     fn try_selected_text(&self, pt: Option<(i32, i32)>) -> Option<(String, Option<CaptureBounds>)> {
         let uia = self.uia.as_ref()?;
+        let self_pid = std::process::id() as i32;
 
+        // 1. Currently focused element (skip if it belongs to WindowsTranslator itself)
         if let Ok(focused) = unsafe { uia.GetFocusedElement() } {
-            if let Some(found) = extract_selection_from_element(&focused) {
-                return Some(found);
+            let is_self = unsafe { focused.CurrentProcessId().ok() } == Some(self_pid);
+            if !is_self {
+                if let Some(found) = extract_selection_from_element(&focused) {
+                    return Some(found);
+                }
             }
         }
 
+        // 2. Last external foreground window (handles taps on the floating touch button cleanly)
+        let last_hwnd = LAST_EXTERNAL_HWND.load(Ordering::Relaxed);
+        if last_hwnd != 0 {
+            if let Ok(ext_root) = unsafe { uia.ElementFromHandle(HWND(last_hwnd as *mut c_void)) } {
+                if let Some(found) = extract_selection_from_element(&ext_root) {
+                    return Some(found);
+                }
+                if let Some(found) = find_selection_in_subtree(uia, &ext_root) {
+                    return Some(found);
+                }
+            }
+        }
+
+        // 3. Element under cursor point (if provided)
         if let Some((x, y)) = pt {
             if let Ok(at_pt) = unsafe { uia.ElementFromPoint(POINT { x, y }) } {
-                if let Some(found) = extract_selection_from_element(&at_pt) {
-                    return Some(found);
+                let is_self = unsafe { at_pt.CurrentProcessId().ok() } == Some(self_pid);
+                if !is_self {
+                    if let Some(found) = extract_selection_from_element(&at_pt) {
+                        return Some(found);
+                    }
                 }
             }
         }
@@ -339,6 +399,7 @@ impl WindowsScreenReader {
 
 impl ScreenReader for WindowsScreenReader {
     fn cursor_state(&self, modifier: ModifierKey, snip_hotkey: SnipHotkey) -> Option<CursorState> {
+        record_external_foreground();
         let mut pt = POINT::default();
         unsafe {
             GetCursorPos(&mut pt).ok()?;
@@ -426,6 +487,26 @@ impl ScreenReader for WindowsScreenReader {
 
         None
     }
+}
+
+fn find_selection_in_subtree(
+    uia: &IUIAutomation,
+    root: &IUIAutomationElement,
+) -> Option<(String, Option<CaptureBounds>)> {
+    let cond = unsafe {
+        uia.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &VARIANT::from(true))
+            .ok()?
+    };
+    let elements = unsafe { root.FindAll(TreeScope_Subtree, &cond).ok()? };
+    let count = unsafe { elements.Length().ok()? }.min(24);
+    for i in 0..count {
+        if let Ok(elem) = unsafe { elements.GetElement(i) } {
+            if let Some(found) = extract_selection_from_element(&elem) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn extract_selection_from_element(

@@ -81,6 +81,18 @@ pub fn capture_selected_text_now() -> Option<CaptureResult> {
     reader.capture_selected_text()
 }
 
+pub fn capture_point_now(x: i32, y: i32, source_lang: &str) -> Option<CaptureResult> {
+    let mut reader = create_screen_reader();
+    reader.capture_at(x, y, source_lang)
+}
+
+pub fn restore_external_focus() {
+    #[cfg(target_os = "windows")]
+    {
+        windows::restore_external_focus();
+    }
+}
+
 pub fn virtual_screen_bounds() -> VirtualScreen {
     #[cfg(target_os = "windows")]
     {
