@@ -1,6 +1,7 @@
+use crate::config::TranslationProvider;
 use lru::LruCache;
 use reqwest::Client;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -43,7 +44,12 @@ impl TranslatorService {
         }
     }
 
-    pub async fn translate_en_to_ar(&self, raw_text: &str) -> Result<String, String> {
+    pub async fn translate_en_to_ar(
+        &self,
+        raw_text: &str,
+        provider: TranslationProvider,
+        deepl_api_key: &str,
+    ) -> Result<String, String> {
         let text = normalize_input(raw_text);
         if text.is_empty() {
             return Err("Empty text".to_string());
@@ -54,11 +60,21 @@ impl TranslatorService {
             return Err("No English text detected".to_string());
         }
 
-        let cache_key = text.to_lowercase();
+        let provider_tag = match provider {
+            TranslationProvider::Free => "free",
+            TranslationProvider::Deepl => "deepl",
+        };
+        let cache_key = format!("{provider_tag}:{}", text.to_lowercase());
         if let Ok(mut cache) = self.cache.lock() {
             if let Some(cached) = cache.get(&cache_key) {
                 return Ok(cached.clone());
             }
+        }
+
+        if provider == TranslationProvider::Deepl {
+            let ar = self.fetch_deepl(&text, deepl_api_key).await?;
+            self.store_cache(cache_key, &ar);
+            return Ok(ar);
         }
 
         let mut last_err = String::from("All translation providers failed");
@@ -222,14 +238,80 @@ impl TranslatorService {
         parse_mymemory_response(&body)
             .ok_or_else(|| (false, "MyMemory quota exceeded or empty result".to_string()))
     }
+
+    async fn fetch_deepl(&self, text: &str, api_key: &str) -> Result<String, String> {
+        let key = api_key.trim();
+        if key.is_empty() {
+            return Err("DeepL API key is missing — add it in Settings".to_string());
+        }
+
+        let endpoint = deepl_endpoint_for_key(key);
+        let response = self
+            .client
+            .post(endpoint)
+            .header("Authorization", format!("DeepL-Auth-Key {key}"))
+            .json(&json!({
+                "text": [text],
+                "source_lang": "EN",
+                "target_lang": "AR"
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("DeepL network error: {e}"))?;
+
+        let status = response.status();
+        if status.as_u16() == 403 {
+            return Err("DeepL rejected the API key (HTTP 403)".to_string());
+        }
+        if status.as_u16() == 456 {
+            return Err("DeepL character quota exceeded (HTTP 456)".to_string());
+        }
+        if status.as_u16() == 429 {
+            return Err("DeepL rate limit reached (HTTP 429)".to_string());
+        }
+        if !status.is_success() {
+            return Err(format!("DeepL returned HTTP {status}"));
+        }
+
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| format!("Invalid DeepL response: {e}"))?;
+
+        parse_deepl_response(&body)
+            .ok_or_else(|| "Could not parse DeepL Arabic translation".to_string())
+    }
 }
 
 pub fn normalize_input(raw: &str) -> String {
     let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() > 400 {
-        collapsed.chars().take(400).collect()
+    if collapsed.chars().count() > 1200 {
+        collapsed.chars().take(1200).collect()
     } else {
         collapsed
+    }
+}
+
+fn deepl_endpoint_for_key(api_key: &str) -> &'static str {
+    if api_key.trim().ends_with(":fx") {
+        "https://api-free.deepl.com/v2/translate"
+    } else {
+        "https://api.deepl.com/v2/translate"
+    }
+}
+
+fn parse_deepl_response(body: &Value) -> Option<String> {
+    let text = body
+        .get("translations")?
+        .as_array()?
+        .first()?
+        .get("text")?
+        .as_str()?
+        .trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
     }
 }
 
@@ -332,5 +414,24 @@ mod tests {
     #[test]
     fn normalizes_whitespace() {
         assert_eq!(normalize_input("  hello \n\t  world  "), "hello world");
+    }
+
+    #[test]
+    fn selects_deepl_endpoint_and_parses_response() {
+        assert_eq!(
+            deepl_endpoint_for_key("abc-123:fx"),
+            "https://api-free.deepl.com/v2/translate"
+        );
+        assert_eq!(
+            deepl_endpoint_for_key("abc-123-pro"),
+            "https://api.deepl.com/v2/translate"
+        );
+        let sample = serde_json::json!({
+            "translations": [{ "detected_source_language": "EN", "text": "مرحباً بالعالم" }]
+        });
+        assert_eq!(
+            parse_deepl_response(&sample),
+            Some("مرحباً بالعالم".to_string())
+        );
     }
 }
