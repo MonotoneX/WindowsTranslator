@@ -80,7 +80,7 @@ impl WindowsScreenReader {
     }
 
     /// Checks whether the user currently has text selected in the focused element (or element under cursor).
-    fn try_selected_text(&self, x: i32, y: i32) -> Option<(String, Option<CaptureBounds>)> {
+    fn try_selected_text(&self, pt: Option<(i32, i32)>) -> Option<(String, Option<CaptureBounds>)> {
         let uia = self.uia.as_ref()?;
 
         if let Ok(focused) = unsafe { uia.GetFocusedElement() } {
@@ -89,9 +89,11 @@ impl WindowsScreenReader {
             }
         }
 
-        if let Ok(at_pt) = unsafe { uia.ElementFromPoint(POINT { x, y }) } {
-            if let Some(found) = extract_selection_from_element(&at_pt) {
-                return Some(found);
+        if let Some((x, y)) = pt {
+            if let Ok(at_pt) = unsafe { uia.ElementFromPoint(POINT { x, y }) } {
+                if let Some(found) = extract_selection_from_element(&at_pt) {
+                    return Some(found);
+                }
             }
         }
 
@@ -360,11 +362,34 @@ impl ScreenReader for WindowsScreenReader {
         })
     }
 
+    fn capture_selected_text(&mut self) -> Option<CaptureResult> {
+        self.ensure_initialized("en");
+        let (selected, bounds) = self.try_selected_text(None)?;
+        let (cx, cy) = bounds
+            .map(|b| (b.x + b.width, b.y + b.height))
+            .unwrap_or_else(|| {
+                let mut pt = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut pt);
+                }
+                (pt.x, pt.y)
+            });
+
+        Some(CaptureResult {
+            word: None,
+            sentence: Some(selected),
+            source: CaptureSource::Selection,
+            cursor_x: cx,
+            cursor_y: cy,
+            bounds,
+        })
+    }
+
     fn capture_at(&mut self, x: i32, y: i32, source_lang: &str) -> Option<CaptureResult> {
         self.ensure_initialized(source_lang);
 
         // 1. Selected text takes priority over cursor position
-        if let Some((selected, bounds)) = self.try_selected_text(x, y) {
+        if let Some((selected, bounds)) = self.try_selected_text(Some((x, y))) {
             return Some(CaptureResult {
                 word: None,
                 sentence: Some(selected),

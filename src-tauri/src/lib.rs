@@ -1,3 +1,4 @@
+mod autostart;
 mod config;
 mod hover_loop;
 mod screen_reader;
@@ -8,14 +9,17 @@ use hover_loop::{
     flash_capture_highlight, hide_snip_overlay, open_snip_overlay, select_targets, show_popup_near,
     spawn_hover_loop, translate_and_emit, ErrorPayload, LoadingPayload,
 };
-use screen_reader::{capture_region_ocr, CaptureBounds, CaptureSource};
+use screen_reader::{
+    capture_region_ocr, capture_selected_text_now, virtual_screen_bounds, CaptureBounds,
+    CaptureSource,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
 use translator::TranslatorService;
 
 struct AppState {
@@ -49,6 +53,8 @@ fn update_settings(
         *guard = clean.clone();
     }
     clean.save_to(&state.config_path)?;
+    let _ = autostart::sync_autostart(clean.launch_at_startup);
+    sync_touch_bubble(&app, clean.show_touch_bubble);
     let _ = app.emit("settings-changed", &clean);
     Ok(clean)
 }
@@ -71,6 +77,82 @@ fn start_region_snip(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 fn cancel_region_snip(app: AppHandle) {
     hide_snip_overlay(&app);
+}
+
+#[tauri::command]
+fn move_touch_bubble(app: AppHandle, dx: i32, dy: i32) {
+    let Some(win) = app.get_webview_window("touch") else {
+        return;
+    };
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let size = win
+        .outer_size()
+        .unwrap_or(tauri::PhysicalSize::new(66, 66));
+    let bounds = virtual_screen_bounds();
+
+    let next_x = (pos.x + dx).clamp(bounds.x, (bounds.x + bounds.width - size.width as i32).max(bounds.x));
+    let next_y = (pos.y + dy).clamp(bounds.y, (bounds.y + bounds.height - size.height as i32).max(bounds.y));
+    let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+}
+
+#[tauri::command]
+async fn trigger_touch_action(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let cfg = state
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .map_err(|_| "Failed to read settings".to_string())?;
+
+    // If text is currently selected in any app, translate it immediately; otherwise launch snip overlay
+    let selected = tokio::task::spawn_blocking(capture_selected_text_now)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(capture) = selected {
+        if let Some(sel_text) = capture.sentence {
+            if cfg.show_capture_highlight {
+                if let Some(bounds) = capture.bounds {
+                    flash_capture_highlight(&app, bounds, CaptureSource::Selection);
+                }
+            }
+
+            let (popup_x, popup_y) = capture
+                .bounds
+                .map(|b| (b.x + b.width, b.y + b.height))
+                .unwrap_or((capture.cursor_x, capture.cursor_y));
+
+            show_popup_near(&app, popup_x, popup_y);
+            let _ = app.emit(
+                "translation-loading",
+                LoadingPayload {
+                    source: CaptureSource::Selection,
+                    source_lang: cfg.source_lang.clone(),
+                    target_lang: cfg.target_lang.clone(),
+                    preview_text: sel_text.clone(),
+                },
+            );
+
+            translate_and_emit(
+                &app,
+                &state.translator,
+                None,
+                Some(sel_text),
+                CaptureSource::Selection,
+                LookupGranularity::Sentence,
+                &cfg.source_lang,
+                &cfg.target_lang,
+                cfg.effective_auto_dismiss_ms(),
+            )
+            .await;
+            return Ok(());
+        }
+    }
+
+    open_snip_overlay(&app, &state.popup_hovered);
+    Ok(())
 }
 
 #[tauri::command]
@@ -294,6 +376,64 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn sync_touch_bubble(app: &AppHandle, visible: bool) {
+    let Some(win) = app.get_webview_window("touch") else {
+        return;
+    };
+
+    if visible {
+        // Position docked near the right-middle edge if not already visible
+        if !win.is_visible().unwrap_or(false) {
+            if let Ok(Some(monitor)) = win.current_monitor() {
+                let pos = monitor.position();
+                let size = monitor.size();
+                let win_size = win
+                    .outer_size()
+                    .unwrap_or(tauri::PhysicalSize::new(66, 66));
+                let x = pos.x + size.width as i32 - win_size.width as i32 - 20;
+                let y = pos.y + (size.height as i32 / 2) - (win_size.height as i32 / 2);
+                let _ = win.set_position(PhysicalPosition::new(x, y));
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        SWP_SHOWWINDOW,
+                    };
+                    let _ = SetWindowPos(
+                        HWND(hwnd.0),
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+                return;
+            }
+        }
+        let _ = win.show();
+    } else {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                    let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
+                }
+            }
+        }
+        let _ = win.hide();
+    }
+}
+
 fn configure_overlay_windows(app: &AppHandle) {
     if let Some(highlight) = app.get_webview_window("highlight") {
         let _ = highlight.set_ignore_cursor_events(true);
@@ -307,16 +447,18 @@ fn configure_overlay_windows(app: &AppHandle) {
             WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         };
 
-        if let Some(popup) = app.get_webview_window("popup") {
-            if let Ok(hwnd) = popup.hwnd() {
-                unsafe {
-                    let h = HWND(hwnd.0);
-                    let ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                    let new_style = ex_style
-                        | (WS_EX_NOACTIVATE.0 as isize)
-                        | (WS_EX_TOOLWINDOW.0 as isize)
-                        | (WS_EX_TOPMOST.0 as isize);
-                    SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+        for label in ["popup", "touch"] {
+            if let Some(win) = app.get_webview_window(label) {
+                if let Ok(hwnd) = win.hwnd() {
+                    unsafe {
+                        let h = HWND(hwnd.0);
+                        let ex_style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                        let new_style = ex_style
+                            | (WS_EX_NOACTIVATE.0 as isize)
+                            | (WS_EX_TOOLWINDOW.0 as isize)
+                            | (WS_EX_TOPMOST.0 as isize);
+                        SetWindowLongPtrW(h, GWL_EXSTYLE, new_style);
+                    }
                 }
             }
         }
@@ -349,6 +491,9 @@ pub fn run() {
                 .join("settings.json");
 
             let initial_settings = AppSettings::load_from(&config_path);
+            let show_touch = initial_settings.show_touch_bubble;
+            let _ = autostart::sync_autostart(initial_settings.launch_at_startup);
+
             let settings = Arc::new(RwLock::new(initial_settings));
             let translator = Arc::new(TranslatorService::new());
             let popup_hovered = Arc::new(AtomicBool::new(false));
@@ -361,6 +506,14 @@ pub fn run() {
             });
 
             configure_overlay_windows(app.handle());
+            sync_touch_bubble(app.handle(), show_touch);
+
+            // Start minimized in the tray when launched automatically at Windows login
+            if std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(settings_win) = app.get_webview_window("settings") {
+                    let _ = settings_win.hide();
+                }
+            }
 
             let _ = setup_tray(app.handle());
 
@@ -384,6 +537,8 @@ pub fn run() {
             start_region_snip,
             cancel_region_snip,
             complete_region_snip,
+            move_touch_bubble,
+            trigger_touch_action,
             test_translate_popup,
         ])
         .run(tauri::generate_context!())

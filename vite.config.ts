@@ -18,6 +18,7 @@ export default defineConfig({
         settings: resolve(__dirname, "settings.html"),
         snip: resolve(__dirname, "snip.html"),
         highlight: resolve(__dirname, "highlight.html"),
+        touch: resolve(__dirname, "touch.html"),
       },
     },
   },

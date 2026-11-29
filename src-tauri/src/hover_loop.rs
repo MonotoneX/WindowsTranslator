@@ -13,6 +13,8 @@ const DWELL_RADIUS_PX: i32 = 6;
 const RETRIGGER_MOVE_PX: i32 = 14;
 const MODIFIER_SETTLE_MS: u64 = 110;
 const MIN_TRIGGER_INTERVAL_MS: u64 = 350;
+const SELECTION_POLL_INTERVAL_MS: u64 = 200;
+const SELECTION_SETTLE_MS: u64 = 260;
 
 static HIGHLIGHT_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -173,6 +175,10 @@ pub fn spawn_hover_loop(
         let mut prev_snip_hotkey = false;
         let mut modifier_triggered_this_press = false;
 
+        let mut last_selection_poll = Instant::now();
+        let mut pending_selection: Option<(String, Instant)> = None;
+        let mut last_auto_selection: Option<String> = None;
+
         loop {
             thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
 
@@ -213,19 +219,97 @@ pub fn spawn_hover_loop(
             }
 
             let popup_visible = is_popup_visible(&app);
-            let inside_popup = popup_visible && is_point_inside_popup(&app, cursor.x, cursor.y);
+            let inside_popup = popup_visible && is_point_inside_window(&app, "popup", cursor.x, cursor.y);
+            let inside_touch = is_point_inside_window(&app, "touch", cursor.x, cursor.y);
 
-            // Always allow dismissing a visible popup via Escape or clicking outside it
-            if popup_visible && (escape_just_pressed || (mouse_just_pressed && !inside_popup)) {
+            // Always allow dismissing a visible popup via Escape or clicking/tapping outside it
+            if popup_visible
+                && (escape_just_pressed || (mouse_just_pressed && !inside_popup && !inside_touch))
+            {
                 hide_popup_window(&app, &popup_hovered);
                 anchor = None;
                 continue;
             }
 
-            if !cfg.enabled || popup_hovered.load(Ordering::Relaxed) || inside_popup {
+            if !cfg.enabled || popup_hovered.load(Ordering::Relaxed) || inside_popup || inside_touch {
                 anchor = None;
                 prev_modifier_pressed = cursor.modifier_pressed;
                 continue;
+            }
+
+            // Touch-friendly Auto-Translate on Text Selection (fires once finger/mouse lifts and selection settles)
+            if cfg.auto_translate_selection
+                && !cursor.mouse_button_down
+                && last_selection_poll.elapsed().as_millis() >= SELECTION_POLL_INTERVAL_MS as u128
+            {
+                last_selection_poll = Instant::now();
+                if let Some(sel_capture) = reader.capture_selected_text() {
+                    if let Some(sel_text) = sel_capture.sentence.clone() {
+                        if last_auto_selection.as_deref() != Some(sel_text.as_str()) {
+                            let ready = match &pending_selection {
+                                Some((prev, since)) if prev == &sel_text => {
+                                    since.elapsed().as_millis() >= SELECTION_SETTLE_MS as u128
+                                }
+                                _ => {
+                                    pending_selection = Some((sel_text.clone(), Instant::now()));
+                                    false
+                                }
+                            };
+                            if ready {
+                                last_auto_selection = Some(sel_text.clone());
+                                pending_selection = None;
+                                last_triggered_at = Instant::now();
+
+                                if cfg.show_capture_highlight {
+                                    if let Some(bounds) = sel_capture.bounds {
+                                        flash_capture_highlight(&app, bounds, CaptureSource::Selection);
+                                    }
+                                }
+
+                                let (popup_x, popup_y) = sel_capture
+                                    .bounds
+                                    .map(|b| (b.x + b.width, b.y + b.height))
+                                    .unwrap_or((sel_capture.cursor_x, sel_capture.cursor_y));
+
+                                let app_clone = app.clone();
+                                let translator_clone = translator.clone();
+                                let source_lang = cfg.source_lang.clone();
+                                let target_lang = cfg.target_lang.clone();
+                                let auto_dismiss_ms = cfg.effective_auto_dismiss_ms();
+
+                                show_popup_near(&app_clone, popup_x, popup_y);
+                                let _ = app_clone.emit(
+                                    "translation-loading",
+                                    LoadingPayload {
+                                        source: CaptureSource::Selection,
+                                        source_lang: source_lang.clone(),
+                                        target_lang: target_lang.clone(),
+                                        preview_text: sel_text.clone(),
+                                    },
+                                );
+
+                                tauri::async_runtime::spawn(async move {
+                                    translate_and_emit(
+                                        &app_clone,
+                                        &translator_clone,
+                                        None,
+                                        Some(sel_text),
+                                        CaptureSource::Selection,
+                                        LookupGranularity::Sentence,
+                                        &source_lang,
+                                        &target_lang,
+                                        auto_dismiss_ms,
+                                    )
+                                    .await;
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    pending_selection = None;
+                    last_auto_selection = None;
+                }
             }
 
             if !cursor.modifier_pressed {
@@ -542,14 +626,14 @@ fn is_popup_visible(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-fn is_point_inside_popup(app: &AppHandle, x: i32, y: i32) -> bool {
-    let Some(popup) = app.get_webview_window("popup") else {
+fn is_point_inside_window(app: &AppHandle, label: &str, x: i32, y: i32) -> bool {
+    let Some(win) = app.get_webview_window(label) else {
         return false;
     };
-    if !popup.is_visible().unwrap_or(false) {
+    if !win.is_visible().unwrap_or(false) {
         return false;
     }
-    let (Ok(pos), Ok(size)) = (popup.outer_position(), popup.outer_size()) else {
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
         return false;
     };
     x >= pos.x

@@ -67,6 +67,21 @@
         "focus": false,
         "visible": false,
         "shadow": false
+      },
+      {
+        "label": "touch",
+        "title": "Quick Translate",
+        "url": "touch.html",
+        "width": 66,
+        "height": 66,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

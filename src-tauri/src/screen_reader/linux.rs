@@ -17,6 +17,10 @@ impl ScreenReader for LinuxDevScreenReader {
         None
     }
 
+    fn capture_selected_text(&mut self) -> Option<CaptureResult> {
+        None
+    }
+
     fn capture_at(&mut self, _x: i32, _y: i32, _source_lang: &str) -> Option<CaptureResult> {
         None
     }

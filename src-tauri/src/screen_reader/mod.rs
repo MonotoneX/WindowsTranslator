@@ -55,6 +55,9 @@ pub trait ScreenReader {
     /// Returns current cursor coordinates and key/button states.
     fn cursor_state(&self, modifier: ModifierKey, snip_hotkey: SnipHotkey) -> Option<CursorState>;
 
+    /// Reads currently selected text in the focused application (if any).
+    fn capture_selected_text(&mut self) -> Option<CaptureResult>;
+
     /// Reads text for the current trigger:
     /// 1) Currently selected text in the focused app (independent of mouse position)
     /// 2) Direct selectable text under cursor via UI Automation
@@ -71,6 +74,11 @@ pub fn create_screen_reader() -> Box<dyn ScreenReader> {
     {
         Box::new(linux::LinuxDevScreenReader::new())
     }
+}
+
+pub fn capture_selected_text_now() -> Option<CaptureResult> {
+    let mut reader = create_screen_reader();
+    reader.capture_selected_text()
 }
 
 pub fn virtual_screen_bounds() -> VirtualScreen {
