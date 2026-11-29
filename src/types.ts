@@ -2,6 +2,8 @@ export type TriggerMode = "modifier" | "auto" | "both";
 export type ModifierKey = "alt" | "ctrl" | "shift" | "win";
 export type LookupGranularity = "word" | "sentence" | "both";
 export type CaptureSource = "ui_automation" | "ocr" | "mock";
+export type TranslationProvider = "free" | "deepl";
+export type SnipHotkey = "ctrl_shift_t" | "ctrl_shift_x" | "alt_shift_t" | "alt_s";
 
 export interface AppSettings {
   enabled: boolean;
@@ -10,6 +12,9 @@ export interface AppSettings {
   pause_delay_ms: number;
   granularity: LookupGranularity;
   auto_dismiss_ms: number;
+  translation_provider: TranslationProvider;
+  deepl_api_key: string;
+  snip_hotkey: SnipHotkey;
 }
 
 export interface TranslationPayload {

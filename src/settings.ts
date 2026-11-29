@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AppSettings, LookupGranularity, ModifierKey, TriggerMode } from "./types";
+import type {
+  AppSettings,
+  LookupGranularity,
+  ModifierKey,
+  SnipHotkey,
+  TranslationProvider,
+  TriggerMode,
+} from "./types";
 
 const enabledToggle = document.getElementById("enabled-toggle") as HTMLInputElement;
 const triggerModeGroup = document.getElementById("trigger-mode-group") as HTMLDivElement;
@@ -9,6 +16,14 @@ const modifierKeySelect = document.getElementById("modifier-key") as HTMLSelectE
 const pauseDelayField = document.getElementById("pause-delay-field") as HTMLDivElement;
 const pauseDelaySlider = document.getElementById("pause-delay") as HTMLInputElement;
 const pauseDelayValue = document.getElementById("pause-delay-value") as HTMLSpanElement;
+
+const snipHotkeySelect = document.getElementById("snip-hotkey") as HTMLSelectElement;
+const snipNowBtn = document.getElementById("snip-now-btn") as HTMLButtonElement;
+
+const providerGroup = document.getElementById("provider-group") as HTMLDivElement;
+const deeplKeyField = document.getElementById("deepl-key-field") as HTMLDivElement;
+const deeplKeyInput = document.getElementById("deepl-api-key") as HTMLInputElement;
+const toggleDeeplKeyBtn = document.getElementById("toggle-deepl-key") as HTMLButtonElement;
 
 const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
 const autoDismissSlider = document.getElementById("auto-dismiss") as HTMLInputElement;
@@ -26,6 +41,9 @@ let currentSettings: AppSettings = {
   pause_delay_ms: 450,
   granularity: "both",
   auto_dismiss_ms: 6000,
+  translation_provider: "free",
+  deepl_api_key: "",
+  snip_hotkey: "ctrl_shift_t",
 };
 
 function setSegmentedActive(container: HTMLElement, value: string) {
@@ -42,6 +60,13 @@ function renderSettings(settings: AppSettings) {
 
   pauseDelaySlider.value = String(settings.pause_delay_ms);
   pauseDelayValue.textContent = `${settings.pause_delay_ms} ms`;
+
+  snipHotkeySelect.value = settings.snip_hotkey;
+  setSegmentedActive(providerGroup, settings.translation_provider);
+  if (document.activeElement !== deeplKeyInput) {
+    deeplKeyInput.value = settings.deepl_api_key;
+  }
+  deeplKeyField.classList.toggle("hidden", settings.translation_provider !== "deepl");
 
   setSegmentedActive(granularityGroup, settings.granularity);
 
@@ -89,6 +114,30 @@ pauseDelaySlider.addEventListener("input", () => {
 
 pauseDelaySlider.addEventListener("change", () => {
   void saveSettings({ pause_delay_ms: Number(pauseDelaySlider.value) });
+});
+
+snipHotkeySelect.addEventListener("change", () => {
+  void saveSettings({ snip_hotkey: snipHotkeySelect.value as SnipHotkey });
+});
+
+snipNowBtn.addEventListener("click", () => {
+  void invoke("start_region_snip");
+});
+
+providerGroup.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
+  if (!btn?.dataset.value) return;
+  void saveSettings({ translation_provider: btn.dataset.value as TranslationProvider });
+});
+
+deeplKeyInput.addEventListener("change", () => {
+  void saveSettings({ deepl_api_key: deeplKeyInput.value.trim() });
+});
+
+toggleDeeplKeyBtn.addEventListener("click", () => {
+  const isHidden = deeplKeyInput.type === "password";
+  deeplKeyInput.type = isHidden ? "text" : "password";
+  toggleDeeplKeyBtn.textContent = isHidden ? "Hide" : "Show";
 });
 
 granularityGroup.addEventListener("click", (e) => {

@@ -54,7 +54,51 @@
       </section>
 
       <section class="card">
-        <h2>Translation & Popup</h2>
+        <h2>Rectangle Region Snip</h2>
+
+        <div class="field">
+          <label for="snip-hotkey">Region Snip Hotkey</label>
+          <div class="inline-row">
+            <select id="snip-hotkey">
+              <option value="ctrl_shift_t">Ctrl + Shift + T</option>
+              <option value="ctrl_shift_x">Ctrl + Shift + X</option>
+              <option value="alt_shift_t">Alt + Shift + T</option>
+              <option value="alt_s">Alt + S</option>
+            </select>
+            <button id="snip-now-btn" class="secondary-btn" type="button">Snip Now</button>
+          </div>
+          <p class="hint">
+            Drag a rectangle anywhere on screen (images, videos, games, PDFs) to OCR and translate the entire region.
+          </p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Translation Engine & Popup</h2>
+
+        <div class="field">
+          <label>Translation Provider</label>
+          <div class="segmented segmented-2" id="provider-group">
+            <button type="button" data-value="free">Free (Auto-Fallback)</button>
+            <button type="button" data-value="deepl">DeepL API</button>
+          </div>
+        </div>
+
+        <div class="field hidden" id="deepl-key-field">
+          <label for="deepl-api-key">DeepL API Key</label>
+          <div class="inline-row">
+            <input
+              id="deepl-api-key"
+              type="password"
+              placeholder="Paste your DeepL Free (:fx) or Pro API key"
+              autocomplete="off"
+            />
+            <button id="toggle-deepl-key" class="secondary-btn" type="button">Show</button>
+          </div>
+          <p class="hint">
+            Supports both DeepL Free (keys ending in <code>:fx</code>) and DeepL Pro automatically.
+          </p>
+        </div>
 
         <div class="field">
           <label>Lookup Granularity</label>
