@@ -6,12 +6,13 @@ mod translator;
 
 use config::{AppSettings, LookupGranularity};
 use hover_loop::{
-    flash_capture_highlight, hide_snip_overlay, open_snip_overlay, select_targets, show_popup_near,
-    spawn_hover_loop, translate_and_emit, ErrorPayload, LoadingPayload,
+    clear_snip_snapshot, flash_capture_highlight, get_snip_backdrop_jpeg, hide_snip_overlay,
+    open_snip_overlay, select_targets, show_popup_near, spawn_hover_loop, take_snip_snapshot,
+    translate_and_emit, ErrorPayload, LoadingPayload,
 };
 use screen_reader::{
-    capture_point_now, capture_region_ocr, capture_selected_text_now, restore_external_focus,
-    virtual_screen_bounds, CaptureBounds, CaptureSource,
+    capture_point_now, capture_region_ocr, capture_selected_text_now, ocr_from_snapshot_region,
+    restore_external_focus, virtual_screen_bounds, CaptureBounds, CaptureSource,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,7 +136,13 @@ fn start_region_snip(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn get_snip_backdrop() -> tauri::ipc::Response {
+    tauri::ipc::Response::new(get_snip_backdrop_jpeg())
+}
+
+#[tauri::command]
 fn cancel_region_snip(app: AppHandle) {
+    clear_snip_snapshot();
     hide_snip_overlay(&app);
 }
 
@@ -225,6 +232,7 @@ async fn complete_point_capture(
     x: i32,
     y: i32,
 ) -> Result<(), String> {
+    clear_snip_snapshot();
     hide_snip_overlay(&app);
     restore_external_focus();
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -316,9 +324,8 @@ async fn complete_region_snip(
     width: i32,
     height: i32,
 ) -> Result<(), String> {
-    // Hide the overlay first and let the desktop compositor repaint before grabbing pixels
+    let snapshot = take_snip_snapshot();
     hide_snip_overlay(&app);
-    tokio::time::sleep(Duration::from_millis(80)).await;
 
     let cfg = state
         .settings
@@ -330,10 +337,20 @@ async fn complete_region_snip(
     let popup_y = y + height;
     let source_lang_for_ocr = cfg.source_lang.clone();
 
-    let ocr_res =
-        tokio::task::spawn_blocking(move || capture_region_ocr(x, y, width, height, &source_lang_for_ocr))
-            .await
-            .map_err(|e| format!("Region OCR task failed: {e}"))?;
+    let ocr_res = if let Some(snap) = snapshot {
+        tokio::task::spawn_blocking(move || {
+            ocr_from_snapshot_region(&snap, x, y, width, height, &source_lang_for_ocr)
+        })
+        .await
+        .map_err(|e| format!("Region OCR task failed: {e}"))?
+    } else {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        tokio::task::spawn_blocking(move || {
+            capture_region_ocr(x, y, width, height, &source_lang_for_ocr)
+        })
+        .await
+        .map_err(|e| format!("Region OCR task failed: {e}"))?
+    };
 
     if cfg.show_capture_highlight {
         flash_capture_highlight(
@@ -790,6 +807,7 @@ pub fn run() {
             hide_popup,
             set_popup_hovered,
             start_region_snip,
+            get_snip_backdrop,
             cancel_region_snip,
             complete_region_snip,
             complete_point_capture,

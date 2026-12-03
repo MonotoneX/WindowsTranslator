@@ -1,9 +1,12 @@
 use crate::config::{AppSettings, LookupGranularity, TriggerMode};
-use crate::screen_reader::{create_screen_reader, virtual_screen_bounds, CaptureBounds, CaptureSource};
+use crate::screen_reader::{
+    capture_virtual_screen_snapshot, create_screen_reader, virtual_screen_bounds, CaptureBounds,
+    CaptureSource, ScreenSnapshot,
+};
 use crate::translator::TranslatorService;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -17,6 +20,29 @@ const SELECTION_POLL_INTERVAL_MS: u64 = 200;
 const SELECTION_SETTLE_MS: u64 = 260;
 
 static HIGHLIGHT_GEN: AtomicU64 = AtomicU64::new(0);
+static SNIP_SNAPSHOT: OnceLock<Mutex<Option<ScreenSnapshot>>> = OnceLock::new();
+
+fn snip_snapshot_lock() -> &'static Mutex<Option<ScreenSnapshot>> {
+    SNIP_SNAPSHOT.get_or_init(|| Mutex::new(None))
+}
+
+pub fn get_snip_backdrop_jpeg() -> Vec<u8> {
+    snip_snapshot_lock()
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.jpeg.clone()))
+        .unwrap_or_default()
+}
+
+pub fn take_snip_snapshot() -> Option<ScreenSnapshot> {
+    snip_snapshot_lock().lock().ok().and_then(|mut g| g.take())
+}
+
+pub fn clear_snip_snapshot() {
+    if let Ok(mut g) = snip_snapshot_lock().lock() {
+        *g = None;
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TranslationPayload {
@@ -49,6 +75,7 @@ pub struct ErrorPayload {
 pub struct SnipStartPayload {
     pub origin_x: i32,
     pub origin_y: i32,
+    pub has_snapshot: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,7 +89,24 @@ pub fn open_snip_overlay(app: &AppHandle, popup_hovered: &AtomicBool) {
         return;
     };
 
-    let bounds = virtual_screen_bounds();
+    // Freeze-frame capture the desktop BEFORE showing the fullscreen snip window so hardware
+    // video overlays (e.g. YouTube in Chrome/Edge) stay visible and never blank out from DWM occlusion.
+    let snapshot = capture_virtual_screen_snapshot();
+    let has_snapshot = snapshot.is_some();
+    let bounds = snapshot
+        .as_ref()
+        .map(|s| crate::screen_reader::VirtualScreen {
+            x: s.x,
+            y: s.y,
+            width: s.width,
+            height: s.height,
+        })
+        .unwrap_or_else(virtual_screen_bounds);
+
+    if let Ok(mut g) = snip_snapshot_lock().lock() {
+        *g = snapshot;
+    }
+
     let _ = snip.set_position(PhysicalPosition::new(bounds.x, bounds.y));
     let _ = snip.set_size(PhysicalSize::new(bounds.width as u32, bounds.height as u32));
     let _ = snip.show();
@@ -72,6 +116,7 @@ pub fn open_snip_overlay(app: &AppHandle, popup_hovered: &AtomicBool) {
         SnipStartPayload {
             origin_x: bounds.x,
             origin_y: bounds.y,
+            has_snapshot,
         },
     );
 }
@@ -205,6 +250,7 @@ pub fn spawn_hover_loop(
 
             if is_snip_visible(&app) {
                 if escape_just_pressed {
+                    clear_snip_snapshot();
                     hide_snip_overlay(&app);
                 }
                 anchor = None;
