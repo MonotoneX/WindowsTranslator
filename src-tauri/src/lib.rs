@@ -244,10 +244,12 @@ async fn complete_point_capture(
         .map_err(|_| "Failed to read settings".to_string())?;
 
     let source_lang = cfg.source_lang.clone();
-    let capture = tokio::task::spawn_blocking(move || capture_point_now(x, y, &source_lang))
-        .await
-        .ok()
-        .flatten();
+    let scope = cfg.capture_scope;
+    let capture =
+        tokio::task::spawn_blocking(move || capture_point_now(x, y, &source_lang, scope))
+            .await
+            .ok()
+            .flatten();
 
     let Some(capture) = capture else {
         show_popup_near(&app, x, y);

@@ -409,7 +409,9 @@ pub fn spawn_hover_loop(
             }
 
             // Capture text: 1) Selected text, 2) UI Automation under cursor, 3) Windows OCR fallback
-            let Some(capture) = reader.capture_at(cursor.x, cursor.y, &cfg.source_lang) else {
+            let Some(capture) =
+                reader.capture_at(cursor.x, cursor.y, &cfg.source_lang, cfg.capture_scope)
+            else {
                 continue;
             };
 

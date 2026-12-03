@@ -1,4 +1,4 @@
-use crate::config::{ModifierKey, SnipHotkey};
+use crate::config::{CaptureScope, ModifierKey, SnipHotkey};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "windows")]
@@ -71,8 +71,14 @@ pub trait ScreenReader {
     /// Reads text for the current trigger:
     /// 1) Currently selected text in the focused app (independent of mouse position)
     /// 2) Direct selectable text under cursor via UI Automation
-    /// 3) Fallback to OCR on a small crop around the cursor
-    fn capture_at(&mut self, x: i32, y: i32, source_lang: &str) -> Option<CaptureResult>;
+    /// 3) Fallback to OCR on a crop around the cursor
+    fn capture_at(
+        &mut self,
+        x: i32,
+        y: i32,
+        source_lang: &str,
+        scope: CaptureScope,
+    ) -> Option<CaptureResult>;
 }
 
 pub fn create_screen_reader() -> Box<dyn ScreenReader> {
@@ -91,9 +97,14 @@ pub fn capture_selected_text_now() -> Option<CaptureResult> {
     reader.capture_selected_text()
 }
 
-pub fn capture_point_now(x: i32, y: i32, source_lang: &str) -> Option<CaptureResult> {
+pub fn capture_point_now(
+    x: i32,
+    y: i32,
+    source_lang: &str,
+    scope: CaptureScope,
+) -> Option<CaptureResult> {
     let mut reader = create_screen_reader();
-    reader.capture_at(x, y, source_lang)
+    reader.capture_at(x, y, source_lang, scope)
 }
 
 pub fn restore_external_focus() {
@@ -242,6 +253,117 @@ pub fn clean_sentence(raw: &str) -> Option<String> {
     }
 }
 
+#[derive(Debug, Clone)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub struct OcrLineBox {
+    pub text: String,
+    pub bounds: CaptureBounds,
+}
+
+/// Groups adjacent OCR lines around `anchor_idx` that belong to the same visual paragraph
+/// (checking vertical line spacing, horizontal overlap to avoid merging columns, and similar font height).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn cluster_ocr_paragraph(lines: &[OcrLineBox], anchor_idx: usize) -> (String, CaptureBounds) {
+    let anchor = &lines[anchor_idx];
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by_key(|&i| (lines[i].bounds.y, lines[i].bounds.x));
+
+    let pos = order
+        .iter()
+        .position(|&i| i == anchor_idx)
+        .unwrap_or(0);
+
+    let mut chosen = vec![anchor_idx];
+
+    // Expand upward
+    let mut ref_bounds = anchor.bounds;
+    for &idx in order[..pos].iter().rev() {
+        let cand = lines[idx].bounds;
+        if lines_belong_to_same_paragraph(cand, ref_bounds) {
+            chosen.push(idx);
+            ref_bounds = cand;
+        } else if ref_bounds.y - (cand.y + cand.height) > ref_bounds.height.max(12) * 2 {
+            break;
+        }
+    }
+
+    // Expand downward
+    let mut ref_bounds = anchor.bounds;
+    for &idx in &order[pos + 1..] {
+        let cand = lines[idx].bounds;
+        if lines_belong_to_same_paragraph(ref_bounds, cand) {
+            chosen.push(idx);
+            ref_bounds = cand;
+        } else if cand.y - (ref_bounds.y + ref_bounds.height) > ref_bounds.height.max(12) * 2 {
+            break;
+        }
+    }
+
+    chosen.sort_by_key(|&i| (lines[i].bounds.y, lines[i].bounds.x));
+
+    let mut text_parts = Vec::with_capacity(chosen.len());
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+
+    for idx in chosen {
+        let line = &lines[idx];
+        let trimmed = line.text.trim();
+        if !trimmed.is_empty() {
+            text_parts.push(trimmed);
+        }
+        min_x = min_x.min(line.bounds.x);
+        min_y = min_y.min(line.bounds.y);
+        max_x = max_x.max(line.bounds.x + line.bounds.width);
+        max_y = max_y.max(line.bounds.y + line.bounds.height);
+    }
+
+    let union = if min_x < max_x && min_y < max_y {
+        CaptureBounds {
+            x: min_x,
+            y: min_y,
+            width: (max_x - min_x).max(1),
+            height: (max_y - min_y).max(1),
+        }
+    } else {
+        anchor.bounds
+    };
+
+    (text_parts.join(" "), union)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn lines_belong_to_same_paragraph(upper: CaptureBounds, lower: CaptureBounds) -> bool {
+    let h_u = upper.height.max(8) as f32;
+    let h_l = lower.height.max(8) as f32;
+    let max_h = h_u.max(h_l);
+    let min_h = h_u.min(h_l);
+
+    // Font height ratio check (avoid merging headings or footnotes into body text)
+    if max_h / min_h > 1.65 {
+        return false;
+    }
+
+    // Vertical gap check (allow slight overlap or normal line spacing up to ~1.15x line height)
+    let gap = (lower.y - (upper.y + upper.height)) as f32;
+    if gap < -max_h * 0.5 || gap > max_h * 1.15 {
+        return false;
+    }
+
+    // Horizontal overlap check (avoid merging side-by-side columns)
+    let u_right = upper.x + upper.width;
+    let l_right = lower.x + lower.width;
+    let indent_slack = (max_h * 2.5) as i32;
+    let overlap_left = upper.x.max(lower.x);
+    let overlap_right = u_right.min(l_right);
+    if overlap_right + indent_slack < overlap_left {
+        return false;
+    }
+
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +404,43 @@ mod tests {
         // Local pixel (5, 5) in the crop corresponds to (15, 20) in snapshot
         let cidx = (5 * 12 + 5) * 4;
         assert_eq!(&cropped[cidx..cidx + 4], &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn clusters_same_paragraph_lines_and_stops_at_breaks_or_columns() {
+        let lines = vec![
+            OcrLineBox {
+                text: "First line of paragraph.".into(),
+                bounds: CaptureBounds { x: 100, y: 100, width: 300, height: 20 },
+            },
+            OcrLineBox {
+                text: "Second line right below.".into(),
+                bounds: CaptureBounds { x: 100, y: 126, width: 290, height: 20 },
+            },
+            OcrLineBox {
+                text: "Third line ends it.".into(),
+                bounds: CaptureBounds { x: 100, y: 152, width: 210, height: 20 },
+            },
+            // Large vertical gap -> separate paragraph
+            OcrLineBox {
+                text: "Next paragraph far below.".into(),
+                bounds: CaptureBounds { x: 100, y: 220, width: 280, height: 20 },
+            },
+            // Separate right-hand column
+            OcrLineBox {
+                text: "Sidebar text".into(),
+                bounds: CaptureBounds { x: 560, y: 126, width: 140, height: 20 },
+            },
+        ];
+
+        let (para, bounds) = cluster_ocr_paragraph(&lines, 1);
+        assert_eq!(
+            para,
+            "First line of paragraph. Second line right below. Third line ends it."
+        );
+        assert_eq!(bounds.x, 100);
+        assert_eq!(bounds.y, 100);
+        assert_eq!(bounds.width, 300);
+        assert_eq!(bounds.height, 72);
     }
 }

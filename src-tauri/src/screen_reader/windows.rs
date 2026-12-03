@@ -1,8 +1,9 @@
 use super::{
-    clean_sentence, clean_word, encode_bgra_to_jpeg, CaptureBounds, CaptureResult, CaptureSource,
-    CursorState, ScreenReader, ScreenSnapshot, VirtualScreen,
+    clean_sentence, clean_word, cluster_ocr_paragraph, encode_bgra_to_jpeg, CaptureBounds,
+    CaptureResult, CaptureSource, CursorState, OcrLineBox, ScreenReader, ScreenSnapshot,
+    VirtualScreen,
 };
-use crate::config::{ModifierKey, SnipHotkey};
+use crate::config::{CaptureScope, ModifierKey, SnipHotkey};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -26,8 +27,8 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTextRange, IUIAutomationValuePattern, TextUnit_Line, TextUnit_Word,
-    TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_DataItemControlTypeId,
+    IUIAutomationTextRange, IUIAutomationValuePattern, TextUnit_Line, TextUnit_Paragraph,
+    TextUnit_Word, TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_DataItemControlTypeId,
     UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
     UIA_IsTextPatternAvailablePropertyId, UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId,
     UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId, UIA_TreeItemControlTypeId,
@@ -43,8 +44,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_YVIRTUALSCREEN,
 };
 
-const OCR_CAPTURE_WIDTH: i32 = 560;
-const OCR_CAPTURE_HEIGHT: i32 = 180;
+const OCR_LINE_CAPTURE_WIDTH: i32 = 560;
+const OCR_LINE_CAPTURE_HEIGHT: i32 = 180;
+const OCR_PARAGRAPH_CAPTURE_WIDTH: i32 = 760;
+const OCR_PARAGRAPH_CAPTURE_HEIGHT: i32 = 460;
 
 static LAST_EXTERNAL_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -163,6 +166,7 @@ impl WindowsScreenReader {
         &self,
         x: i32,
         y: i32,
+        scope: CaptureScope,
     ) -> Option<(Option<String>, Option<String>, Option<CaptureBounds>)> {
         let uia = self.uia.as_ref()?;
         let pt = POINT { x, y };
@@ -184,18 +188,33 @@ impl WindowsScreenReader {
                     })
                 };
 
-                let mut line_bounds = None;
+                let mut block_bounds = None;
                 let sentence = unsafe {
-                    range.Clone().ok().and_then(|r| {
-                        r.ExpandToEnclosingUnit(TextUnit_Line).ok()?;
-                        line_bounds = get_range_bounds(&r);
-                        let bstr = r.GetText(360).ok()?;
-                        clean_sentence(&bstr.to_string())
+                    let expanded = if scope == CaptureScope::Paragraph {
+                        range.Clone().ok().and_then(|r| {
+                            r.ExpandToEnclosingUnit(TextUnit_Paragraph).ok()?;
+                            let b = get_range_bounds(&r);
+                            let bstr = r.GetText(1500).ok()?;
+                            let text = clean_sentence(&bstr.to_string())?;
+                            block_bounds = b;
+                            Some(text)
+                        })
+                    } else {
+                        None
+                    };
+
+                    expanded.or_else(|| {
+                        range.Clone().ok().and_then(|r| {
+                            r.ExpandToEnclosingUnit(TextUnit_Line).ok()?;
+                            block_bounds = get_range_bounds(&r);
+                            let bstr = r.GetText(360).ok()?;
+                            clean_sentence(&bstr.to_string())
+                        })
                     })
                 };
 
                 if word.is_some() || sentence.is_some() {
-                    let bounds = line_bounds.or(word_bounds);
+                    let bounds = block_bounds.or(word_bounds);
                     return Some((word, sentence, bounds));
                 }
             }
@@ -270,6 +289,7 @@ impl WindowsScreenReader {
         &self,
         x: i32,
         y: i32,
+        scope: CaptureScope,
     ) -> Option<(Option<String>, Option<String>, Option<CaptureBounds>)> {
         let engine = self.ocr_engine.as_ref()?;
 
@@ -286,10 +306,15 @@ impl WindowsScreenReader {
             return None;
         }
 
-        let left = (x - OCR_CAPTURE_WIDTH / 2).clamp(vx, (vx + vw - 1).max(vx));
-        let top = (y - OCR_CAPTURE_HEIGHT / 2).clamp(vy, (vy + vh - 1).max(vy));
-        let right = (left + OCR_CAPTURE_WIDTH).min(vx + vw);
-        let bottom = (top + OCR_CAPTURE_HEIGHT).min(vy + vh);
+        let (cap_w, cap_h) = match scope {
+            CaptureScope::Line => (OCR_LINE_CAPTURE_WIDTH, OCR_LINE_CAPTURE_HEIGHT),
+            CaptureScope::Paragraph => (OCR_PARAGRAPH_CAPTURE_WIDTH, OCR_PARAGRAPH_CAPTURE_HEIGHT),
+        };
+
+        let left = (x - cap_w / 2).clamp(vx, (vx + vw - 1).max(vx));
+        let top = (y - cap_h / 2).clamp(vy, (vy + vh - 1).max(vy));
+        let right = (left + cap_w).min(vx + vw);
+        let bottom = (top + cap_h).min(vy + vh);
         let width = right - left;
         let height = bottom - top;
 
@@ -305,7 +330,8 @@ impl WindowsScreenReader {
         let local_y = (y - top) as f32;
 
         let lines = ocr_result.Lines().ok()?;
-        let mut best_match: Option<(f32, String, String, CaptureBounds)> = None;
+        let mut all_lines: Vec<OcrLineBox> = Vec::new();
+        let mut best_match: Option<(f32, String, usize)> = None;
 
         for line in lines {
             let line_text = match line.Text() {
@@ -317,7 +343,6 @@ impl WindowsScreenReader {
                 Err(_) => continue,
             };
 
-            // Compute full line bounding box in screen coords
             let mut min_x = f32::MAX;
             let mut min_y = f32::MAX;
             let mut max_x = f32::MIN;
@@ -340,16 +365,21 @@ impl WindowsScreenReader {
                 word_entries.push((rect, word_text));
             }
 
-            let line_bounds = if min_x < max_x && min_y < max_y {
-                Some(CaptureBounds {
-                    x: left + min_x.floor() as i32,
-                    y: top + min_y.floor() as i32,
-                    width: (max_x - min_x).ceil().max(1.0) as i32,
-                    height: (max_y - min_y).ceil().max(1.0) as i32,
-                })
-            } else {
-                None
+            if !(min_x < max_x && min_y < max_y) {
+                continue;
+            }
+
+            let line_bounds = CaptureBounds {
+                x: left + min_x.floor() as i32,
+                y: top + min_y.floor() as i32,
+                width: (max_x - min_x).ceil().max(1.0) as i32,
+                height: (max_y - min_y).ceil().max(1.0) as i32,
             };
+            let line_idx = all_lines.len();
+            all_lines.push(OcrLineBox {
+                text: line_text,
+                bounds: line_bounds,
+            });
 
             for (rect, word_text) in word_entries {
                 let dx = if local_x < rect.X {
@@ -371,24 +401,27 @@ impl WindowsScreenReader {
                 if dist <= 26.0 {
                     let is_better = match &best_match {
                         None => true,
-                        Some((best_dist, _, _, _)) => dist < *best_dist,
+                        Some((best_dist, _, _)) => dist < *best_dist,
                     };
                     if is_better {
-                        let bounds = line_bounds.unwrap_or(CaptureBounds {
-                            x: left + rect.X.floor() as i32,
-                            y: top + rect.Y.floor() as i32,
-                            width: rect.Width.ceil().max(1.0) as i32,
-                            height: rect.Height.ceil().max(1.0) as i32,
-                        });
-                        best_match = Some((dist, word_text, line_text.clone(), bounds));
+                        best_match = Some((dist, word_text, line_idx));
                     }
                 }
             }
         }
 
-        let (_, raw_word, raw_line, bounds) = best_match?;
+        let (_, raw_word, anchor_idx) = best_match?;
         let word = clean_word(&raw_word);
-        let sentence = clean_sentence(&raw_line);
+
+        let (raw_block, bounds) = match scope {
+            CaptureScope::Line => {
+                let anchor = &all_lines[anchor_idx];
+                (anchor.text.clone(), anchor.bounds)
+            }
+            CaptureScope::Paragraph => cluster_ocr_paragraph(&all_lines, anchor_idx),
+        };
+
+        let sentence = clean_sentence(&raw_block);
         if word.is_none() && sentence.is_none() {
             return None;
         }
@@ -445,7 +478,13 @@ impl ScreenReader for WindowsScreenReader {
         })
     }
 
-    fn capture_at(&mut self, x: i32, y: i32, source_lang: &str) -> Option<CaptureResult> {
+    fn capture_at(
+        &mut self,
+        x: i32,
+        y: i32,
+        source_lang: &str,
+        scope: CaptureScope,
+    ) -> Option<CaptureResult> {
         self.ensure_initialized(source_lang);
 
         // 1. Selected text takes priority over cursor position
@@ -461,7 +500,7 @@ impl ScreenReader for WindowsScreenReader {
         }
 
         // 2. Direct selectable text under cursor via UI Automation
-        if let Some((word, sentence, bounds)) = self.try_ui_automation(x, y) {
+        if let Some((word, sentence, bounds)) = self.try_ui_automation(x, y, scope) {
             return Some(CaptureResult {
                 word,
                 sentence,
@@ -473,7 +512,7 @@ impl ScreenReader for WindowsScreenReader {
         }
 
         // 3. Fallback to Windows OCR around cursor
-        if let Some((word, sentence, bounds)) = self.try_ocr(x, y) {
+        if let Some((word, sentence, bounds)) = self.try_ocr(x, y, scope) {
             return Some(CaptureResult {
                 word,
                 sentence,

@@ -29,6 +29,13 @@ pub enum LookupGranularity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum CaptureScope {
+    Line,
+    Paragraph,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SnipHotkey {
     CtrlShiftT,
     CtrlShiftX,
@@ -52,6 +59,7 @@ pub struct AppSettings {
     pub modifier_key: ModifierKey,
     pub pause_delay_ms: u64,
     pub granularity: LookupGranularity,
+    pub capture_scope: CaptureScope,
     pub auto_dismiss_enabled: bool,
     pub auto_dismiss_ms: u64,
     pub show_capture_highlight: bool,
@@ -75,6 +83,7 @@ impl Default for AppSettings {
             modifier_key: ModifierKey::Alt,
             pause_delay_ms: 450,
             granularity: LookupGranularity::Both,
+            capture_scope: CaptureScope::Line,
             auto_dismiss_enabled: true,
             auto_dismiss_ms: 6000,
             show_capture_highlight: true,
