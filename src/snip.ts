@@ -4,8 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 interface SnipStartPayload {
   origin_x: number;
   origin_y: number;
+  has_snapshot: boolean;
 }
 
+const backdrop = document.getElementById("backdrop") as HTMLImageElement;
 const overlay = document.getElementById("overlay") as HTMLDivElement;
 const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
 const selection = document.getElementById("selection") as HTMLDivElement;
@@ -16,9 +18,20 @@ let originY = 0;
 let activePointerId: number | null = null;
 let startX = 0;
 let startY = 0;
+let backdropUrl: string | null = null;
+
+function clearBackdrop() {
+  if (backdropUrl) {
+    URL.revokeObjectURL(backdropUrl);
+    backdropUrl = null;
+  }
+  backdrop.removeAttribute("src");
+  backdrop.classList.add("hidden");
+}
 
 function resetSelection() {
   activePointerId = null;
+  overlay.classList.remove("is-selecting");
   selection.classList.add("hidden");
 }
 
@@ -33,11 +46,13 @@ function updateBox(curX: number, curY: number) {
   selection.style.width = `${width}px`;
   selection.style.height = `${height}px`;
   dimensions.textContent = `${Math.round(width)} × ${Math.round(height)}`;
+  overlay.classList.add("is-selecting");
   selection.classList.remove("hidden");
 }
 
 async function cancel() {
   resetSelection();
+  clearBackdrop();
   await invoke("cancel_region_snip");
 }
 
@@ -90,6 +105,7 @@ overlay.addEventListener("pointerup", async (e) => {
   const width = Math.abs(e.clientX - startX);
   const height = Math.abs(e.clientY - startY);
   resetSelection();
+  clearBackdrop();
 
   const dpr = window.devicePixelRatio || 1;
 
@@ -131,11 +147,36 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+async function loadBackdrop() {
+  try {
+    const bytes = await invoke<ArrayBuffer>("get_snip_backdrop");
+    if (!bytes || bytes.byteLength === 0) {
+      clearBackdrop();
+      return;
+    }
+    const blob = new Blob([bytes], { type: "image/jpeg" });
+    const nextUrl = URL.createObjectURL(blob);
+    if (backdropUrl) {
+      URL.revokeObjectURL(backdropUrl);
+    }
+    backdropUrl = nextUrl;
+    backdrop.src = nextUrl;
+    backdrop.classList.remove("hidden");
+  } catch {
+    clearBackdrop();
+  }
+}
+
 async function init() {
   await listen<SnipStartPayload>("snip-start", ({ payload }) => {
     originX = payload.origin_x;
     originY = payload.origin_y;
     resetSelection();
+    if (payload.has_snapshot) {
+      void loadBackdrop();
+    } else {
+      clearBackdrop();
+    }
   });
 }
 
