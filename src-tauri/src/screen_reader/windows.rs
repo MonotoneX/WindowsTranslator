@@ -1,6 +1,6 @@
 use super::{
-    clean_sentence, clean_word, CaptureBounds, CaptureResult, CaptureSource, CursorState,
-    ScreenReader, VirtualScreen,
+    clean_sentence, clean_word, encode_bgra_to_jpeg, CaptureBounds, CaptureResult, CaptureSource,
+    CursorState, ScreenReader, ScreenSnapshot, VirtualScreen,
 };
 use crate::config::{ModifierKey, SnipHotkey};
 use std::ffi::c_void;
@@ -655,9 +655,25 @@ pub fn virtual_screen_bounds() -> VirtualScreen {
     }
 }
 
-pub fn capture_region_ocr(
-    x: i32,
-    y: i32,
+pub fn capture_virtual_screen_snapshot() -> Option<ScreenSnapshot> {
+    let bounds = virtual_screen_bounds();
+    if bounds.width < 16 || bounds.height < 16 {
+        return None;
+    }
+    let bgra = capture_screen_bgra(bounds.x, bounds.y, bounds.width, bounds.height)?;
+    let jpeg = encode_bgra_to_jpeg(&bgra, bounds.width, bounds.height)?;
+    Some(ScreenSnapshot {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+        bgra,
+        jpeg,
+    })
+}
+
+pub fn ocr_from_bgra(
+    pixels: &[u8],
     width: i32,
     height: i32,
     source_lang: &str,
@@ -666,23 +682,13 @@ pub fn capture_region_ocr(
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
 
-    let bounds = virtual_screen_bounds();
-    let left = x.clamp(bounds.x, bounds.x + bounds.width - 1);
-    let top = y.clamp(bounds.y, bounds.y + bounds.height - 1);
-    let right = (x + width).clamp(left + 1, bounds.x + bounds.width);
-    let bottom = (y + height).clamp(top + 1, bounds.y + bounds.height);
-    let w = right - left;
-    let h = bottom - top;
-
-    if w < 10 || h < 10 {
+    if width < 10 || height < 10 {
         return Err("Selected region is too small".to_string());
     }
 
     let engine = create_ocr_engine(source_lang)
         .ok_or_else(|| "Windows OCR engine unavailable (install OCR language pack)".to_string())?;
-    let pixels = capture_screen_bgra(left, top, w, h)
-        .ok_or_else(|| "Failed to capture selected screen region".to_string())?;
-    let bitmap = bgra_to_software_bitmap(&pixels, w, h)
+    let bitmap = bgra_to_software_bitmap(pixels, width, height)
         .ok_or_else(|| "Failed to prepare image for Windows OCR".to_string())?;
 
     let result = engine
@@ -712,6 +718,30 @@ pub fn capture_region_ocr(
     }
 
     Ok(cleaned.chars().take(1500).collect())
+}
+
+pub fn capture_region_ocr(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    source_lang: &str,
+) -> Result<String, String> {
+    let bounds = virtual_screen_bounds();
+    let left = x.clamp(bounds.x, bounds.x + bounds.width - 1);
+    let top = y.clamp(bounds.y, bounds.y + bounds.height - 1);
+    let right = (x + width).clamp(left + 1, bounds.x + bounds.width);
+    let bottom = (y + height).clamp(top + 1, bounds.y + bounds.height);
+    let w = right - left;
+    let h = bottom - top;
+
+    if w < 10 || h < 10 {
+        return Err("Selected region is too small".to_string());
+    }
+
+    let pixels = capture_screen_bgra(left, top, w, h)
+        .ok_or_else(|| "Failed to capture selected screen region".to_string())?;
+    ocr_from_bgra(&pixels, w, h, source_lang)
 }
 
 fn create_ocr_engine(source_lang: &str) -> Option<OcrEngine> {

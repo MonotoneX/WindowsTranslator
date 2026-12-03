@@ -42,6 +42,16 @@ pub struct CaptureBounds {
 }
 
 #[derive(Debug, Clone)]
+pub struct ScreenSnapshot {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub bgra: Vec<u8>,
+    pub jpeg: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
 pub struct CaptureResult {
     pub word: Option<String>,
     pub sentence: Option<String>,
@@ -121,6 +131,92 @@ pub fn capture_region_ocr(
     }
 }
 
+pub fn capture_virtual_screen_snapshot() -> Option<ScreenSnapshot> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::capture_virtual_screen_snapshot()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+pub fn ocr_from_snapshot_region(
+    snapshot: &ScreenSnapshot,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    source_lang: &str,
+) -> Result<String, String> {
+    let (crop_w, crop_h, crop_bgra) = crop_bgra_region(snapshot, x, y, width, height)?;
+    #[cfg(target_os = "windows")]
+    {
+        windows::ocr_from_bgra(&crop_bgra, crop_w, crop_h, source_lang)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (crop_w, crop_h, crop_bgra, source_lang);
+        Err("Region OCR runs natively on Windows (use Test Sandbox on Linux)".to_string())
+    }
+}
+
+pub fn crop_bgra_region(
+    snapshot: &ScreenSnapshot,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(i32, i32, Vec<u8>), String> {
+    let left = (x - snapshot.x).clamp(0, (snapshot.width - 1).max(0));
+    let top = (y - snapshot.y).clamp(0, (snapshot.height - 1).max(0));
+    let right = (x + width - snapshot.x).clamp(left, snapshot.width);
+    let bottom = (y + height - snapshot.y).clamp(top, snapshot.height);
+    let w = right - left;
+    let h = bottom - top;
+
+    if w < 10 || h < 10 {
+        return Err("Selected region is too small".to_string());
+    }
+
+    let stride = (snapshot.width as usize) * 4;
+    let row_bytes = (w as usize) * 4;
+    let mut out = Vec::with_capacity(row_bytes * (h as usize));
+    for row in top..bottom {
+        let start = (row as usize) * stride + (left as usize) * 4;
+        let end = start + row_bytes;
+        if end > snapshot.bgra.len() {
+            return Err("Snapshot bounds out of range".to_string());
+        }
+        out.extend_from_slice(&snapshot.bgra[start..end]);
+    }
+    Ok((w, h, out))
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn encode_bgra_to_jpeg(bgra: &[u8], width: i32, height: i32) -> Option<Vec<u8>> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let pixel_count = (width as usize).checked_mul(height as usize)?;
+    if bgra.len() < pixel_count * 4 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+    for px in bgra[..pixel_count * 4].chunks_exact(4) {
+        rgb.push(px[2]);
+        rgb.push(px[1]);
+        rgb.push(px[0]);
+    }
+    let mut out = Vec::with_capacity(pixel_count / 8);
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+    encoder
+        .encode(&rgb, width as u32, height as u32, image::ExtendedColorType::Rgb8)
+        .ok()?;
+    Some(out)
+}
+
 /// Helper to clean a single extracted word (strip leading/trailing punctuation).
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn clean_word(raw: &str) -> Option<String> {
@@ -165,5 +261,26 @@ mod tests {
             Some("Hello world! How are you?".to_string())
         );
         assert_eq!(clean_sentence("   ...  "), None);
+    }
+
+    #[test]
+    fn crops_snapshot_bgra_accurately() {
+        let mut bgra = vec![0u8; 40 * 40 * 4];
+        // Mark pixel (15, 20) in a 40x40 image starting at (100, 200)
+        let idx = (20 * 40 + 15) * 4;
+        bgra[idx..idx + 4].copy_from_slice(&[10, 20, 30, 255]);
+        let snap = ScreenSnapshot {
+            x: 100,
+            y: 200,
+            width: 40,
+            height: 40,
+            bgra,
+            jpeg: Vec::new(),
+        };
+        let (w, h, cropped) = crop_bgra_region(&snap, 110, 215, 12, 12).expect("valid crop");
+        assert_eq!((w, h), (12, 12));
+        // Local pixel (5, 5) in the crop corresponds to (15, 20) in snapshot
+        let cidx = (5 * 12 + 5) * 4;
+        assert_eq!(&cropped[cidx..cidx + 4], &[10, 20, 30, 255]);
     }
 }
