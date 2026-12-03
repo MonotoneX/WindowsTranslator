@@ -1,6 +1,7 @@
 export type TriggerMode = "modifier" | "auto" | "both";
 export type ModifierKey = "alt" | "ctrl" | "shift" | "win";
 export type LookupGranularity = "word" | "sentence" | "both";
+export type CaptureScope = "line" | "paragraph";
 export type CaptureSource = "selection" | "ui_automation" | "ocr" | "mock";
 export type SnipHotkey = "ctrl_shift_t" | "ctrl_shift_x" | "alt_shift_t" | "alt_s";
 export type ThemeMode = "system" | "light" | "dark";
@@ -11,6 +12,7 @@ export interface AppSettings {
   modifier_key: ModifierKey;
   pause_delay_ms: number;
   granularity: LookupGranularity;
+  capture_scope: CaptureScope;
   auto_dismiss_enabled: boolean;
   auto_dismiss_ms: number;
   show_capture_highlight: boolean;

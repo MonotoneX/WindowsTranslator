@@ -242,6 +242,10 @@ label {
   border: 1px solid var(--border);
 }
 
+.segmented.segmented-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .inline-row {
   display: flex;
   gap: 8px;

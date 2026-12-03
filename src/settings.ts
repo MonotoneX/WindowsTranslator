@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   applyTheme,
   type AppSettings,
+  type CaptureScope,
   type LookupGranularity,
   type ModifierKey,
   type SnipHotkey,
@@ -46,6 +47,8 @@ const installUpdateBtn = document.getElementById("install-update-btn") as HTMLBu
 
 const themeGroup = document.getElementById("theme-group") as HTMLDivElement;
 const granularityGroup = document.getElementById("granularity-group") as HTMLDivElement;
+const captureScopeField = document.getElementById("capture-scope-field") as HTMLDivElement;
+const captureScopeGroup = document.getElementById("capture-scope-group") as HTMLDivElement;
 const highlightToggle = document.getElementById("highlight-toggle") as HTMLInputElement;
 const autoDismissToggle = document.getElementById("auto-dismiss-toggle") as HTMLInputElement;
 const autoDismissSliderField = document.getElementById("auto-dismiss-slider-field") as HTMLDivElement;
@@ -63,6 +66,7 @@ let currentSettings: AppSettings = {
   modifier_key: "alt",
   pause_delay_ms: 450,
   granularity: "both",
+  capture_scope: "line",
   auto_dismiss_enabled: true,
   auto_dismiss_ms: 6000,
   show_capture_highlight: true,
@@ -112,6 +116,8 @@ function renderSettings(settings: AppSettings) {
   updatesStartupToggle.checked = settings.check_updates_on_startup;
   setSegmentedActive(themeGroup, settings.theme);
   setSegmentedActive(granularityGroup, settings.granularity);
+  setSegmentedActive(captureScopeGroup, settings.capture_scope);
+  captureScopeField.classList.toggle("disabled", settings.granularity === "word");
 
   highlightToggle.checked = settings.show_capture_highlight;
   autoDismissToggle.checked = settings.auto_dismiss_enabled;
@@ -268,6 +274,12 @@ granularityGroup.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
   if (!btn?.dataset.value) return;
   void saveSettings({ granularity: btn.dataset.value as LookupGranularity });
+});
+
+captureScopeGroup.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-value]");
+  if (!btn?.dataset.value) return;
+  void saveSettings({ capture_scope: btn.dataset.value as CaptureScope });
 });
 
 highlightToggle.addEventListener("change", () => {

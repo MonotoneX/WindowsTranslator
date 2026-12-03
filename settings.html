@@ -218,11 +218,22 @@
           <label>Lookup Granularity</label>
           <div class="segmented" id="granularity-group">
             <button type="button" data-value="word">Word</button>
-            <button type="button" data-value="sentence">Sentence</button>
+            <button type="button" data-value="sentence">Line / Paragraph</button>
             <button type="button" data-value="both">Both</button>
           </div>
           <p class="hint">
-            "Both" shows the hovered word translation on top and the full line in context underneath.
+            "Both" shows the hovered word translation on top and the enclosing line or paragraph underneath.
+          </p>
+        </div>
+
+        <div class="field" id="capture-scope-field">
+          <label>Auto-Detect Context Scope</label>
+          <div class="segmented segmented-2" id="capture-scope-group">
+            <button type="button" data-value="line">Current Line</button>
+            <button type="button" data-value="paragraph">Full Paragraph</button>
+          </div>
+          <p class="hint">
+            Switch between capturing just the line under the cursor or expanding to the full paragraph (works with selectable text and OCR).
           </p>
         </div>
 
