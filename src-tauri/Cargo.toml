@@ -1,6 +1,6 @@
 [package]
 name = "windows-translator"
-version = "0.1.1"
+version = "0.1.2"
 description = "Screen English-to-Arabic translator for Windows with UI Automation and OCR fallback"
 authors = ["WindowsTranslator"]
 edition = "2021"
