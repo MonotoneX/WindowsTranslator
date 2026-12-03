@@ -66,7 +66,7 @@ let currentSettings: AppSettings = {
   modifier_key: "alt",
   pause_delay_ms: 450,
   granularity: "both",
-  capture_scope: "line",
+  capture_scope: "paragraph",
   auto_dismiss_enabled: true,
   auto_dismiss_ms: 6000,
   show_capture_highlight: true,

@@ -83,7 +83,7 @@ impl Default for AppSettings {
             modifier_key: ModifierKey::Alt,
             pause_delay_ms: 450,
             granularity: LookupGranularity::Both,
-            capture_scope: CaptureScope::Line,
+            capture_scope: CaptureScope::Paragraph,
             auto_dismiss_enabled: true,
             auto_dismiss_ms: 6000,
             show_capture_highlight: true,
