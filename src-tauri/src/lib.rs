@@ -472,6 +472,11 @@ fn show_settings_window(app: &AppHandle) {
         let _ = win.unminimize();
         let _ = win.set_focus();
     }
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(cfg) = state.settings.read() {
+            let _ = app.emit("settings-changed", &*cfg);
+        }
+    }
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {

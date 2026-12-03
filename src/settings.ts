@@ -81,6 +81,7 @@ let currentSettings: AppSettings = {
   snip_hotkey: "ctrl_shift_t",
   theme: "system",
 };
+let settingsLoaded = false;
 
 function setSegmentedActive(container: HTMLElement, value: string) {
   container.querySelectorAll<HTMLButtonElement>("button").forEach((btn) => {
@@ -90,6 +91,7 @@ function setSegmentedActive(container: HTMLElement, value: string) {
 
 function renderSettings(settings: AppSettings) {
   currentSettings = settings;
+  settingsLoaded = true;
   applyTheme(settings.theme);
 
   enabledToggle.checked = settings.enabled;
@@ -131,7 +133,27 @@ function renderSettings(settings: AppSettings) {
   pauseDelayField.classList.toggle("disabled", settings.trigger_mode === "modifier");
 }
 
+async function refreshSettings(retries = 3): Promise<boolean> {
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const latest = await invoke<AppSettings>("get_settings");
+      renderSettings(latest);
+      return true;
+    } catch (err) {
+      if (attempt === retries - 1) {
+        statusMsg.textContent = `Failed to load settings: ${String(err)}`;
+      } else {
+        await new Promise((r) => window.setTimeout(r, 150 * (attempt + 1)));
+      }
+    }
+  }
+  return false;
+}
+
 async function saveSettings(patch: Partial<AppSettings>) {
+  if (!settingsLoaded) {
+    await refreshSettings(2);
+  }
   const next: AppSettings = { ...currentSettings, ...patch };
   renderSettings(next);
   try {
@@ -314,20 +336,6 @@ testBtn.addEventListener("click", async () => {
 });
 
 async function init() {
-  try {
-    const version = await invoke<string>("get_app_version");
-    appVersionBadge.textContent = `v${version}`;
-  } catch {
-    // Keep fallback badge text
-  }
-
-  try {
-    const initial = await invoke<AppSettings>("get_settings");
-    renderSettings(initial);
-  } catch (err) {
-    statusMsg.textContent = `Failed to load settings: ${String(err)}`;
-  }
-
   await listen<AppSettings>("settings-changed", ({ payload }) => {
     renderSettings(payload);
   });
@@ -335,6 +343,25 @@ async function init() {
   await listen<UpdateInfo>("update-available", ({ payload }) => {
     showUpdateAvailable(payload);
   });
+
+  window.addEventListener("focus", () => {
+    void refreshSettings(1);
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      void refreshSettings(1);
+    }
+  });
+
+  try {
+    const version = await invoke<string>("get_app_version");
+    appVersionBadge.textContent = `v${version}`;
+  } catch {
+    // Keep fallback badge text
+  }
+
+  await refreshSettings(4);
 }
 
 void init();
