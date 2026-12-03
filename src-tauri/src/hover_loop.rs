@@ -578,6 +578,7 @@ pub async fn translate_and_emit(
                 auto_dismiss_ms,
             },
         );
+        nudge_popup_repaint(app);
         return;
     }
 
@@ -595,6 +596,28 @@ pub async fn translate_and_emit(
             auto_dismiss_ms,
         },
     );
+    nudge_popup_repaint(app);
+}
+
+fn nudge_popup_repaint(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(popup) = app.get_webview_window("popup") {
+            if let Ok(hwnd) = popup.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+                    let h = HWND(hwnd.0);
+                    let _ = InvalidateRect(h, None, false);
+                    let _ = UpdateWindow(h);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
 }
 
 pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
@@ -643,6 +666,7 @@ pub fn show_popup_near(app: &AppHandle, cursor_x: i32, cursor_y: i32) {
                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             }
+            nudge_popup_repaint(app);
             return;
         }
     }

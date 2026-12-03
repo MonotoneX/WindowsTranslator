@@ -77,8 +77,10 @@ function updateLangBadge(sourceLang: string, targetLang: string) {
 }
 
 async function fitWindowToCard() {
-  // Read layout synchronously without waiting on requestAnimationFrame, which WebView2
-  // can throttle on unfocused WS_EX_NOACTIVATE windows.
+  // IMPORTANT: Never use requestAnimationFrame here (WebView2 throttles rAF on unfocused
+  // WS_EX_NOACTIVATE overlay windows, causing the popup to stay stuck on "Translating...").
+  // Force synchronous layout instead.
+  void card.offsetHeight;
   const rect = card.getBoundingClientRect();
   const width = 396;
   const height = Math.max(96, Math.min(540, Math.ceil(rect.height + 14)));
@@ -168,14 +170,6 @@ card.addEventListener("mouseleave", () => {
 });
 
 async function initListeners() {
-  try {
-    const initial = await invoke<AppSettings>("get_settings");
-    applyTheme(initial.theme);
-    updateLangBadge(initial.source_lang, initial.target_lang);
-  } catch {
-    // Keep system default theme
-  }
-
   await listen<AppSettings>("settings-changed", ({ payload }) => {
     applyTheme(payload.theme);
   });
@@ -264,6 +258,14 @@ async function initListeners() {
     isHovered = false;
     clearDismissTimer();
   });
+
+  try {
+    const initial = await invoke<AppSettings>("get_settings");
+    applyTheme(initial.theme);
+    updateLangBadge(initial.source_lang, initial.target_lang);
+  } catch {
+    // Keep system default theme
+  }
 }
 
 void initListeners();

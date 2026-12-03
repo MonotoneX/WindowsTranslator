@@ -707,8 +707,24 @@ fn configure_overlay_windows(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn configure_webview2_overlay_flags() {
+    // Prevent Chromium/WebView2 from suspending or throttling unfocused WS_EX_NOACTIVATE
+    // overlay windows (which otherwise causes the popup to stay stuck on "Translating..."
+    // until focused). Must be set before Tauri initializes WebView2.
+    const FLAGS: &str = "--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+    let merged = match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        Ok(existing) if !existing.trim().is_empty() => format!("{existing} {FLAGS}"),
+        _ => FLAGS.to_string(),
+    };
+    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    configure_webview2_overlay_flags();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
